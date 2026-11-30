@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../../../../compartilhado/tema_cores.dart';
+import '../../controle/cadastro_empresa_controller.dart';
 
 class CadastroEmpresaResponsavel extends StatelessWidget {
-  const CadastroEmpresaResponsavel({super.key});
+  final CadastroEmpresaController controller;
+  const CadastroEmpresaResponsavel({super.key, required this.controller});
 
   @override
   Widget build(BuildContext context) {
@@ -12,15 +14,12 @@ class CadastroEmpresaResponsavel extends StatelessWidget {
       decoration: BoxDecoration(
         color: AppCores.glass,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: AppCores.bordaEscura,
-        ),
+        border: Border.all(color: AppCores.bordaEscura),
         boxShadow: AppCores.sombraCard,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-
           /// TITULO
           const Text(
             "Responsável da Conta",
@@ -35,10 +34,7 @@ class CadastroEmpresaResponsavel extends StatelessWidget {
 
           const Text(
             "Essa será a conta administrativa principal da empresa.",
-            style: TextStyle(
-              color: AppCores.textoSecundario,
-              fontSize: 13,
-            ),
+            style: TextStyle(color: AppCores.textoSecundario, fontSize: 13),
           ),
 
           const SizedBox(height: 20),
@@ -51,32 +47,36 @@ class CadastroEmpresaResponsavel extends StatelessWidget {
                 spacing: 16,
                 runSpacing: 16,
                 children: [
-
                   _CampoTexto(
+                    controller: controller.nomeResponsavelController,
                     label: "Nome completo",
                     hint: "Ex: João Silva",
                     width: isMobile ? double.infinity : 400,
                   ),
 
                   _CampoTexto(
+                    controller: controller.emailController,
                     label: "E-mail",
                     hint: "admin@empresa.com",
                     width: isMobile ? double.infinity : 300,
                   ),
 
                   _CampoTexto(
+                    controller: controller.telefoneResponsavelController,
                     label: "Telefone",
                     hint: "(11) 99999-9999",
                     width: isMobile ? double.infinity : 250,
                   ),
 
                   _CampoSenha(
+                    controller: controller.senhaController,
                     label: "Senha",
                     hint: "Crie uma senha segura",
                     width: isMobile ? double.infinity : 300,
                   ),
 
                   _CampoSenha(
+                    controller: controller.confirmarSenhaController,
                     label: "Confirmar senha",
                     hint: "Repita a senha",
                     width: isMobile ? double.infinity : 300,
@@ -93,11 +93,13 @@ class CadastroEmpresaResponsavel extends StatelessWidget {
 
 /// CAMPO TEXTO PADRÃO
 class _CampoTexto extends StatelessWidget {
+  final TextEditingController controller;
   final String label;
   final String hint;
   final double width;
 
   const _CampoTexto({
+    required this.controller,
     required this.label,
     required this.hint,
     required this.width,
@@ -110,7 +112,6 @@ class _CampoTexto extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-
           Text(
             label,
             style: const TextStyle(
@@ -122,14 +123,11 @@ class _CampoTexto extends StatelessWidget {
           const SizedBox(height: 6),
 
           TextFormField(
-            style: const TextStyle(
-              color: AppCores.textoPrincipal,
-            ),
+            controller: controller,
+            style: const TextStyle(color: AppCores.textoPrincipal),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: const TextStyle(
-                color: AppCores.textoCinza,
-              ),
+              hintStyle: const TextStyle(color: AppCores.textoCinza),
 
               filled: true,
               fillColor: AppCores.superficie,
@@ -141,9 +139,7 @@ class _CampoTexto extends StatelessWidget {
 
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(
-                  color: AppCores.bordaEscura,
-                ),
+                borderSide: BorderSide(color: AppCores.bordaEscura),
               ),
 
               focusedBorder: OutlineInputBorder(
@@ -163,11 +159,13 @@ class _CampoTexto extends StatelessWidget {
 
 /// CAMPO SENHA (com ícone futuro preparado)
 class _CampoSenha extends StatelessWidget {
+  final TextEditingController controller;
   final String label;
   final String hint;
   final double width;
 
   const _CampoSenha({
+    required this.controller,
     required this.label,
     required this.hint,
     required this.width,
@@ -180,7 +178,6 @@ class _CampoSenha extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-
           Text(
             label,
             style: const TextStyle(
@@ -192,15 +189,12 @@ class _CampoSenha extends StatelessWidget {
           const SizedBox(height: 6),
 
           TextFormField(
+            controller: controller,
             obscureText: true,
-            style: const TextStyle(
-              color: AppCores.textoPrincipal,
-            ),
+            style: const TextStyle(color: AppCores.textoPrincipal),
             decoration: InputDecoration(
               hintText: hint,
-              hintStyle: const TextStyle(
-                color: AppCores.textoCinza,
-              ),
+              hintStyle: const TextStyle(color: AppCores.textoCinza),
 
               filled: true,
               fillColor: AppCores.superficie,
@@ -212,9 +206,7 @@ class _CampoSenha extends StatelessWidget {
 
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(14),
-                borderSide: BorderSide(
-                  color: AppCores.bordaEscura,
-                ),
+                borderSide: BorderSide(color: AppCores.bordaEscura),
               ),
 
               focusedBorder: OutlineInputBorder(

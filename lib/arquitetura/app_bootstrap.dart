@@ -2,6 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../servicos/auth_service.dart';
+
 import '../servicos/error_handler.dart';
 import '../apresentacao/splash/splash_widget.dart';
 import '../compartilhado/tema_basetec.dart';

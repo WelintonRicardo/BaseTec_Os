@@ -1,36 +1,24 @@
+
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
-
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 
 import 'enums/pdf_template_type.dart';
-
 import 'repositorios/pdf_empresa_repository.dart';
-
-import 'widgets/pdf_checklist.dart';
-import 'widgets/pdf_cover.dart';
 import 'widgets/pdf_footer.dart';
 import 'widgets/pdf_header.dart';
-import 'widgets/pdf_observacoes.dart';
-import 'widgets/pdf_photo_grid.dart';
-import 'widgets/pdf_qrcode.dart';
-import 'widgets/pdf_section.dart';
 import 'widgets/pdf_signature.dart';
-import 'widgets/pdf_status_badge.dart';
-import 'widgets/pdf_timeline.dart';
 
 class GeradorPdfOs {
   static Future<Uint8List> gerar({
     required Map<String, dynamic> os,
     required Map<String, dynamic> tecnico,
   }) async {
-    // =====================================================
     // FONTES
-    // =====================================================
-
     final regularFont = pw.Font.ttf(
       await rootBundle.load('assets/fonts/Roboto-Regular.ttf'),
     );
@@ -40,566 +28,657 @@ class GeradorPdfOs {
     );
 
     final pdf = pw.Document(
-      theme: pw.ThemeData.withFont(base: regularFont, bold: boldFont),
+      theme: pw.ThemeData.withFont(
+        base: regularFont,
+        bold: boldFont,
+      ),
     );
 
-    // =====================================================
-    // CONFIG EMPRESA
-    // =====================================================
-
-    final empresaConfig = await PdfEmpresaRepository().buscarConfiguracoes();
+    // CONFIGURAÇÃO DA EMPRESA
+    final empresaConfig =
+        await PdfEmpresaRepository().buscarConfiguracoes();
 
     final templateString =
         empresaConfig?['pdf_template']?.toString() ?? 'clean';
 
-    final PdfTemplateType template = templateString == 'dark'
+    final template = templateString == 'dark'
         ? PdfTemplateType.dark
         : PdfTemplateType.clean;
 
-    // =====================================================
     // LOGO
-    // =====================================================
-
     pw.MemoryImage? logoImage;
 
     try {
       final logoUrl = empresaConfig?['logo_url']?.toString();
 
-      if (logoUrl != null && logoUrl.isNotEmpty) {
+      if (logoUrl != null && logoUrl.trim().isNotEmpty) {
         final response = await http.get(Uri.parse(logoUrl));
 
-        if (response.statusCode == 200) {
+        if (response.statusCode == 200 && response.bodyBytes.isNotEmpty) {
           logoImage = pw.MemoryImage(response.bodyBytes);
         }
       }
     } catch (_) {}
 
-    // =====================================================
     // EXECUÇÃO
-    // =====================================================
-
     Map<String, dynamic>? execucao;
 
     final execucoes = os['execucoes_os'];
 
     if (execucoes is List && execucoes.isNotEmpty) {
       for (final item in execucoes) {
-        if (item['status_execucao']?.toString().toLowerCase() == 'finalizado') {
+        if (item is Map &&
+            item['status_execucao']?.toString().toLowerCase() ==
+                'finalizado') {
           execucao = Map<String, dynamic>.from(item);
-
           break;
         }
       }
 
-      if (execucao == null) {
-        execucao = Map<String, dynamic>.from(execucoes.first);
-      }
+      execucao ??= Map<String, dynamic>.from(execucoes.first);
     }
 
-    // =====================================================
-    // DEBUG
-    // =====================================================
+    // FUNÇÕES AUXILIARES
+    String texto(dynamic valor) {
+      if (valor == null) return '';
+      return valor.toString().trim();
+    }
 
-    print('================================');
-    print('=== DADOS EXECUCAO ===');
-    print(execucao.toString());
-
-    print('Solicitação: ${execucao?['solicitacao_cliente']}');
-
-    print('Defeito: ${execucao?['defeito_constatado']}');
-
-    print('Solução: ${execucao?['solucao_aplicada']}');
-
-    print('Checklist: ${execucao?['checklist']}');
-
-    print('Ass Tec: ${execucao?['assinatura_tecnico_url']}');
-
-    print('Ass Cliente: ${execucao?['assinatura_cliente_url']}');
-
-    print('================================');
-
-    // =====================================================
-    // DADOS GERAIS
-    // =====================================================
-
-    final empresa = empresaConfig?['nome']?.toString() ?? 'Empresa';
-
-    final numeroOs = os['numero_os']?.toString() ?? '---';
-
-    final status =
-        execucao?['status_final']?.toString() ??
-        os['status']?.toString() ??
-        '---';
-
-    final cliente =
-        os['nome_segurado']?.toString() ??
-        os['cliente']?.toString() ??
-        'Não informado';
-
-    final telefone = os['telefone']?.toString() ?? 'Não informado';
-
-    final cidade = os['cidade']?.toString() ?? 'Não informado';
-
-    final rua = os['rua']?.toString() ?? 'Não informado';
-
-    final numero = os['numero']?.toString() ?? 'S/N';
-
-    final tecnicoNome =
-        execucao?['tecnico']?['nome']?.toString() ??
-        tecnico['nome']?.toString() ??
-        'Técnico';
-
-    final valorMaoObra = os['valor_mao_obra']?.toString() ?? '0';
-
-    final valorDeslocamento = os['valor_deslocamento']?.toString() ?? '0';
-
-    final valorPecas = os['valor_pecas']?.toString() ?? '0';
-
-    // =====================================================
-    // DADOS EXECUÇÃO
-    // =====================================================
-
-    final solicitacao = execucao?['solicitacao_cliente']?.toString() ?? '';
-
-    final defeito = execucao?['defeito_constatado']?.toString() ?? '';
-
-    final solucao = execucao?['solucao_aplicada']?.toString() ?? '';
-
-    final observacoes = execucao?['observacao_final']?.toString() ?? '';
-
-    // =====================================================
-    // FOTOS
-    // =====================================================
-
-    Future<Uint8List?> baixarFoto(String? url) async {
+    Map<String, dynamic> converterMapa(dynamic valor) {
       try {
-        if (url == null || url.isEmpty) {
-          return null;
+        if (valor is Map) {
+          return Map<String, dynamic>.from(valor);
         }
+
+        if (valor is String && valor.trim().isNotEmpty) {
+          final decoded = jsonDecode(valor);
+
+          if (decoded is Map) {
+            return Map<String, dynamic>.from(decoded);
+          }
+        }
+      } catch (_) {}
+
+      return {};
+    }
+
+    Future<Uint8List?> baixarImagem(String url) async {
+      try {
+        if (url.trim().isEmpty) return null;
 
         final response = await http.get(Uri.parse(url));
 
-        if (response.statusCode == 200) {
+        if (response.statusCode == 200 &&
+            response.bodyBytes.isNotEmpty) {
           return response.bodyBytes;
         }
       } catch (_) {}
 
       return null;
     }
-    // =====================================================
-    // CARREGAR FOTOS
-    // =====================================================
 
-    final fotoInicio = await baixarFoto(execucao?['foto_inicio']?.toString());
+    // DADOS GERAIS
+    final empresa = texto(empresaConfig?['nome']).isNotEmpty
+        ? texto(empresaConfig?['nome'])
+        : 'Empresa';
 
-    final fotoFim = await baixarFoto(execucao?['foto_fim']?.toString());
-    // =====================================================
-    // ASSINATURAS
-    // =====================================================
+    final numeroOs = texto(os['numero_os']).isNotEmpty
+        ? texto(os['numero_os'])
+        : '---';
 
-    pw.MemoryImage? assinaturaCliente;
+    final status = texto(execucao?['status_final']).isNotEmpty
+        ? texto(execucao?['status_final'])
+        : texto(os['status']);
 
-    pw.MemoryImage? assinaturaTecnico;
+    final cliente = texto(os['nome_segurado']).isNotEmpty
+        ? texto(os['nome_segurado'])
+        : texto(os['cliente']);
 
-    Future<pw.MemoryImage?> carregarImagem(String? url) async {
-      try {
-        if (url == null || url.isEmpty) {
-          return null;
+    final telefone = texto(os['telefone']);
+    final cidade = texto(os['cidade']);
+    final rua = texto(os['rua']);
+    final numero = texto(os['numero']);
+
+    final endereco = [
+      if (rua.isNotEmpty) rua,
+      if (numero.isNotEmpty) numero,
+      if (cidade.isNotEmpty) cidade,
+    ].join(', ');
+
+    // TÉCNICO
+    final tecnicoExecucao = execucao?['tecnico'];
+
+    final dadosTecnicoExecucao = tecnicoExecucao is Map
+        ? Map<String, dynamic>.from(tecnicoExecucao)
+        : <String, dynamic>{};
+
+    final nomeTecnicoExecucao =
+        texto(dadosTecnicoExecucao['nome']);
+
+    final tecnicoNome = nomeTecnicoExecucao.isNotEmpty
+        ? nomeTecnicoExecucao
+        : texto(tecnico['nome']).isNotEmpty
+            ? texto(tecnico['nome'])
+            : 'Técnico';
+
+    // DATA DO ATENDIMENTO
+    final dataRelatorio =
+        DateTime.tryParse(texto(execucao?['fim_execucao'])) ??
+        DateTime.tryParse(texto(execucao?['inicio_execucao'])) ??
+        DateTime.now();
+
+    final dataGeracao = DateTime.now();
+
+    // DADOS DA EXECUÇÃO
+    final solicitacao = texto(execucao?['solicitacao_cliente']);
+    final defeito = texto(execucao?['defeito_constatado']);
+    final solucao = texto(execucao?['solucao_aplicada']);
+    final observacoes = texto(execucao?['observacao_final']);
+
+    // DADOS TÉCNICOS
+    final dadosTecnicos = converterMapa(execucao?['dados_tecnicos']);
+
+    final equipamento = texto(dadosTecnicos['equipamento']);
+    final marca = texto(dadosTecnicos['marca']);
+    final marcaOutro = texto(dadosTecnicos['marca_outro']);
+    final modelo = texto(dadosTecnicos['modelo']);
+    final numeroSerie = texto(dadosTecnicos['numero_serie']);
+
+    final marcaFinal = marca.toLowerCase() == 'outro' &&
+            marcaOutro.isNotEmpty
+        ? marcaOutro
+        : marca;
+
+    final defeitoReclamado =
+        texto(dadosTecnicos['defeito_reclamado']);
+
+    final outroDefeito = texto(dadosTecnicos['outro_defeito']);
+
+    final reparoPossivel = dadosTecnicos['reparo_possivel'];
+
+    final pecasNecessarias =
+        texto(dadosTecnicos['pecas_necessarias']);
+
+    // HISTÓRICO DO DIAGNÓSTICO
+    final List<Map<String, dynamic>> historico = [];
+
+    final historicoRaw = dadosTecnicos['historico_diagnostico'];
+
+    if (historicoRaw is List) {
+      for (final item in historicoRaw) {
+        if (item is Map) {
+          historico.add(Map<String, dynamic>.from(item));
         }
-
-        final response = await http.get(Uri.parse(url));
-
-        if (response.statusCode == 200) {
-          return pw.MemoryImage(response.bodyBytes);
-        }
-      } catch (_) {}
-
-      return null;
+      }
     }
 
-    assinaturaCliente = await carregarImagem(
-      execucao?['assinatura_cliente_url']?.toString(),
+    // FOTOS
+    final fotoInicioBytes =
+        await baixarImagem(texto(execucao?['foto_inicio']));
+
+    final fotoFimBytes =
+        await baixarImagem(texto(execucao?['foto_fim']));
+
+    // ASSINATURAS
+    final assinaturaClienteBytes = await baixarImagem(
+      texto(execucao?['assinatura_cliente_url']),
     );
 
-    assinaturaTecnico = await carregarImagem(
-      execucao?['assinatura_tecnico_url']?.toString(),
+    final assinaturaTecnicoBytes = await baixarImagem(
+      texto(execucao?['assinatura_tecnico_url']),
     );
 
-    // =====================================================
-    // TIMELINE
-    // =====================================================
+    final assinaturaCliente = assinaturaClienteBytes != null
+        ? pw.MemoryImage(assinaturaClienteBytes)
+        : null;
 
-    final inicio = execucao?['inicio_execucao']?.toString();
+    final assinaturaTecnico = assinaturaTecnicoBytes != null
+        ? pw.MemoryImage(assinaturaTecnicoBytes)
+        : null;
 
-    final fim = execucao?['fim_execucao']?.toString();
+    // CORES
+    final corTexto = template == PdfTemplateType.dark
+        ? PdfColors.white
+        : PdfColors.grey900;
 
-    final horaInicio = inicio != null && inicio.length >= 16
-        ? inicio.substring(11, 16)
-        : '--:--';
+    final corSecundaria = template == PdfTemplateType.dark
+        ? PdfColors.grey300
+        : PdfColors.grey700;
 
-    final horaFim = fim != null && fim.length >= 16
-        ? fim.substring(11, 16)
-        : '--:--';
+    final corBorda = template == PdfTemplateType.dark
+        ? PdfColors.grey700
+        : PdfColors.grey300;
 
-    final timeline = [
-      {
-        'titulo': 'Execução iniciada',
-        'descricao': 'Início da execução da OS',
-        'hora': horaInicio,
-      },
-      {
-        'titulo': 'Execução finalizada',
-        'descricao': 'Finalização da execução',
-        'hora': horaFim,
-      },
+    final corFundo = template == PdfTemplateType.dark
+        ? PdfColors.grey900
+        : PdfColors.grey100;
+
+    // SEÇÃO COMPACTA
+    pw.Widget secao(String titulo, List<pw.Widget> conteudo) {
+      return pw.Container(
+        width: double.infinity,
+        margin: const pw.EdgeInsets.only(bottom: 7),
+        padding: const pw.EdgeInsets.all(8),
+        decoration: pw.BoxDecoration(
+          color: corFundo,
+          borderRadius: pw.BorderRadius.circular(6),
+          border: pw.Border.all(
+            color: corBorda,
+            width: 0.5,
+          ),
+        ),
+        child: pw.Column(
+          crossAxisAlignment: pw.CrossAxisAlignment.start,
+          children: [
+            pw.Text(
+              titulo.toUpperCase(),
+              style: pw.TextStyle(
+                fontSize: 8,
+                fontWeight: pw.FontWeight.bold,
+                color: corTexto,
+              ),
+            ),
+            pw.SizedBox(height: 4),
+            ...conteudo,
+          ],
+        ),
+      );
+    }
+
+    // TÍTULO DE SEÇÃO SEM CAIXA
+    pw.Widget tituloSecao(String titulo) {
+      return pw.Container(
+        width: double.infinity,
+        margin: const pw.EdgeInsets.only(
+          top: 3,
+          bottom: 5,
+        ),
+        padding: const pw.EdgeInsets.only(bottom: 4),
+        decoration: pw.BoxDecoration(
+          border: pw.Border(
+            bottom: pw.BorderSide(
+              color: corBorda,
+              width: 0.8,
+            ),
+          ),
+        ),
+        child: pw.Text(
+          titulo.toUpperCase(),
+          style: pw.TextStyle(
+            fontSize: 9,
+            fontWeight: pw.FontWeight.bold,
+            color: corTexto,
+          ),
+        ),
+      );
+    }
+
+    // CAMPO
+    pw.Widget campo(String titulo, String valor) {
+      if (valor.trim().isEmpty) {
+        return pw.SizedBox();
+      }
+
+      return pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 3),
+        child: pw.RichText(
+          text: pw.TextSpan(
+            children: [
+              if (titulo.isNotEmpty)
+                pw.TextSpan(
+                  text: '$titulo: ',
+                  style: pw.TextStyle(
+                    fontSize: 8.5,
+                    fontWeight: pw.FontWeight.bold,
+                    color: corTexto,
+                  ),
+                ),
+              pw.TextSpan(
+                text: valor,
+                style: pw.TextStyle(
+                  fontSize: 8.5,
+                  color: corSecundaria,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    // TEXTO SIMPLES
+    pw.Widget textoLivre(String valor) {
+      return pw.Text(
+        valor,
+        style: pw.TextStyle(
+          fontSize: 8.5,
+          color: corSecundaria,
+        ),
+      );
+    }
+
+    // CONTEÚDO DO PDF
+    final List<pw.Widget> conteudo = [];
+
+    // DADOS DO CLIENTE
+    final dadosCliente = <pw.Widget>[
+      campo('Cliente', cliente),
+      campo('Telefone', telefone),
+      campo('Endereço', endereco),
     ];
 
-    // =====================================================
-    // CHECKLIST
-    // =====================================================
-
-    List<Map<String, dynamic>> checklist = [];
-
-    try {
-      final checklistRaw = execucao?['checklist'];
-
-      if (checklistRaw is List && checklistRaw.isNotEmpty) {
-        checklist = checklistRaw.map((item) {
-          if (item is Map<String, dynamic>) {
-            return {
-              'titulo': item['titulo']?.toString() ?? 'Item',
-
-              'checked': item['checked'] == true,
-            };
-          }
-
-          return {'titulo': item.toString(), 'checked': false};
-        }).toList();
-      }
-    } catch (_) {}
-
-    if (checklist.isEmpty) {
-      checklist = [
-        {'titulo': 'Nenhum item informado', 'checked': false},
-      ];
+    if (cliente.isNotEmpty ||
+        telefone.isNotEmpty ||
+        endereco.isNotEmpty) {
+      conteudo.add(
+        secao('Dados do cliente', dadosCliente),
+      );
     }
 
-    // =====================================================
-    // PDF
-    // =====================================================
+    // EQUIPAMENTO
+    final dadosEquipamento = <pw.Widget>[
+      campo('Equipamento', equipamento),
+      campo('Marca', marcaFinal),
+      campo('Modelo', modelo),
+      campo('Número de série', numeroSerie),
+    ];
 
+    if (equipamento.isNotEmpty ||
+        marcaFinal.isNotEmpty ||
+        modelo.isNotEmpty ||
+        numeroSerie.isNotEmpty) {
+      conteudo.add(
+        secao('Identificação do equipamento', dadosEquipamento),
+      );
+    }
+
+    // SOLICITAÇÃO
+    if (solicitacao.isNotEmpty) {
+      conteudo.add(
+        secao('Solicitação do cliente', [
+          textoLivre(solicitacao),
+        ]),
+      );
+    }
+
+    // DEFEITO
+    final defeitoFinal = [
+      if (defeito.isNotEmpty) defeito,
+      if (defeitoReclamado.isNotEmpty &&
+          defeitoReclamado != defeito)
+        'Relato no diagnóstico: $defeitoReclamado',
+      if (outroDefeito.isNotEmpty)
+        'Outro defeito: $outroDefeito',
+    ].join('\n');
+
+    if (defeitoFinal.isNotEmpty) {
+      conteudo.add(
+        secao('Defeito constatado', [
+          textoLivre(defeitoFinal),
+        ]),
+      );
+    }
+
+    // DIAGNÓSTICO INTELIGENTE
+    if (historico.isNotEmpty) {
+      conteudo.add(tituloSecao('Diagnóstico técnico'));
+
+      var numeroPergunta = 0;
+
+      for (final item in historico) {
+        final pergunta = texto(item['pergunta']);
+        final resposta = texto(item['resposta']);
+
+        if (pergunta.isEmpty && resposta.isEmpty) {
+          continue;
+        }
+
+        numeroPergunta++;
+
+        // Cada pergunta fica em seu próprio bloco.
+        // Assim o histórico pode continuar na próxima página.
+        conteudo.add(
+          pw.Container(
+            width: double.infinity,
+            margin: const pw.EdgeInsets.only(bottom: 5),
+            padding: const pw.EdgeInsets.only(
+              left: 7,
+              bottom: 5,
+            ),
+            decoration: pw.BoxDecoration(
+              border: pw.Border(
+                left: pw.BorderSide(
+                  color: corBorda,
+                  width: 2,
+                ),
+                bottom: pw.BorderSide(
+                  color: corBorda,
+                  width: 0.4,
+                ),
+              ),
+            ),
+            child: pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                if (pergunta.isNotEmpty)
+                  pw.Text(
+                    '$numeroPergunta. $pergunta',
+                    style: pw.TextStyle(
+                      fontSize: 8.5,
+                      fontWeight: pw.FontWeight.bold,
+                      color: corTexto,
+                    ),
+                  ),
+                if (resposta.isNotEmpty)
+                  pw.Padding(
+                    padding: const pw.EdgeInsets.only(
+                      left: 7,
+                      top: 2,
+                    ),
+                    child: pw.Text(
+                      'Resposta: $resposta',
+                      style: pw.TextStyle(
+                        fontSize: 8.5,
+                        color: corSecundaria,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        );
+      }
+    }
+
+    // SOLUÇÃO
+    if (solucao.isNotEmpty) {
+      conteudo.add(
+        secao('Solução aplicada', [
+          textoLivre(solucao),
+        ]),
+      );
+    }
+
+    // REPARO E PEÇAS
+    final dadosReparo = <pw.Widget>[];
+
+    if (reparoPossivel != null) {
+      final valor = reparoPossivel is bool
+          ? (reparoPossivel ? 'Sim' : 'Não')
+          : texto(reparoPossivel);
+
+      if (valor.isNotEmpty) {
+        dadosReparo.add(
+          campo('Reparo possível', valor),
+        );
+      }
+    }
+
+    if (pecasNecessarias.isNotEmpty) {
+      dadosReparo.add(
+        campo('Peças necessárias', pecasNecessarias),
+      );
+    }
+
+    if (dadosReparo.isNotEmpty) {
+      conteudo.add(
+        secao('Conclusão do atendimento', dadosReparo),
+      );
+    }
+
+    // OBSERVAÇÕES
+    if (observacoes.isNotEmpty) {
+      conteudo.add(
+        secao('Observações finais', [
+          textoLivre(observacoes),
+        ]),
+      );
+    }
+
+    // FOTOS
+    final List<pw.Widget> fotos = [];
+
+    if (fotoInicioBytes != null) {
+      fotos.add(
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                'Foto inicial',
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                  color: corTexto,
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Container(
+                height: 95,
+                child: pw.Image(
+                  pw.MemoryImage(fotoInicioBytes),
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (fotoFimBytes != null) {
+      fotos.add(
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(
+                'Foto final',
+                style: pw.TextStyle(
+                  fontSize: 8,
+                  fontWeight: pw.FontWeight.bold,
+                  color: corTexto,
+                ),
+              ),
+              pw.SizedBox(height: 3),
+              pw.Container(
+                height: 95,
+                child: pw.Image(
+                  pw.MemoryImage(fotoFimBytes),
+                  fit: pw.BoxFit.contain,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (fotos.isNotEmpty) {
+      conteudo.add(
+        secao('Registro fotográfico', [
+          pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: fotos,
+          ),
+        ]),
+      );
+    }
+
+    // ASSINATURAS
+    final List<pw.Widget> assinaturas = [];
+
+    if (assinaturaTecnico != null) {
+      assinaturas.add(
+        pw.Expanded(
+          child: PdfSignatureWidget.build(
+            template: template,
+            titulo: 'Técnico',
+            nome: tecnicoNome,
+            assinatura: assinaturaTecnico,
+          ),
+        ),
+      );
+    }
+
+    if (assinaturaCliente != null) {
+      assinaturas.add(
+        pw.Expanded(
+          child: PdfSignatureWidget.build(
+            template: template,
+            titulo: 'Cliente',
+            nome: cliente,
+            assinatura: assinaturaCliente,
+          ),
+        ),
+      );
+    }
+
+    if (assinaturas.isNotEmpty) {
+      conteudo.add(
+        pw.Container(
+          margin: const pw.EdgeInsets.only(top: 4),
+          child: pw.Row(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: assinaturas,
+          ),
+        ),
+      );
+    }
+
+    // GERAÇÃO DO PDF
     pdf.addPage(
       pw.MultiPage(
         pageTheme: pw.PageTheme(
-          margin: const pw.EdgeInsets.all(32),
-
           pageFormat: PdfPageFormat.a4,
+          margin: const pw.EdgeInsets.fromLTRB(
+            25,
+            18,
+            25,
+            24,
+          ),
         ),
-
         footer: (context) {
           return PdfFooter.build(
             template: template,
-
             page: context.pageNumber,
-
             totalPages: context.pagesCount,
-
-            generatedAt: DateTime.now(),
+            generatedAt: dataGeracao,
           );
         },
-
         build: (context) {
           return [
-            // =================================================
-            // CAPA
-            // =================================================
-            PdfCover.build(
-              template: template,
-
-              empresa: empresa,
-
-              numeroOs: numeroOs,
-
-              cliente: cliente,
-
-              tecnico: tecnicoNome,
-
-              status: status,
-
-              descricaoServico: os['descricao_servico']?.toString() ?? '---',
-
-              tipoServico: os['tipo_servico']?.toString() ?? '---',
-
-              seguradora: os['seguradora']?.toString() ?? '---',
-
-              valorMaoObra: valorMaoObra,
-
-              valorDeslocamento: valorDeslocamento,
-
-              valorPecas: valorPecas,
-
-              // =========================================
-              // NOVOS CAMPOS
-              // =========================================
-              telefone: telefone,
-
-              cidade: cidade,
-
-              endereco: '$rua, $numero',
-            ),
-
-            pw.NewPage(),
-
-            // =================================================
-            // HEADER
-            // =================================================
             PdfHeader.build(
               template: template,
-
               empresa: empresa,
-
               numeroOs: numeroOs,
-
               status: status,
-
               tecnico: tecnicoNome,
-
-              data: DateTime.now(),
-
+              data: dataRelatorio,
               logo: logoImage,
             ),
-
-            pw.SizedBox(height: 20),
-
-            PdfStatusBadge.build(template: template, status: status),
-
-            pw.SizedBox(height: 20),
-
-            // =================================================
-            // SOLICITAÇÃO
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Solicitação do Cliente',
-
-              children: [
-                PdfObservacoes.build(template: template, texto: solicitacao),
-              ],
-            ),
-
-            // =================================================
-            // DEFEITO
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Defeito Constatado',
-
-              children: [
-                PdfObservacoes.build(template: template, texto: defeito),
-              ],
-            ),
-
-            // =================================================
-            // SOLUÇÃO
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Solução Aplicada',
-
-              children: [
-                PdfObservacoes.build(template: template, texto: solucao),
-              ],
-            ),
-
-            // =================================================
-            // OBSERVAÇÕES
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Observações Finais',
-
-              children: [
-                PdfObservacoes.build(template: template, texto: observacoes),
-              ],
-            ),
-
-            pw.SizedBox(height: 30),
-
-            // =================================================
-            // TIMELINE
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Linha do Tempo',
-
-              children: [
-                PdfTimeline.build(template: template, eventos: timeline),
-              ],
-            ),
-
-            pw.SizedBox(height: 30),
-
-            // =================================================
-            // CHECKLIST
-            // =================================================
-            PdfSection.build(
-              template: template,
-
-              title: 'Checklist',
-
-              children: [
-                PdfChecklist.build(template: template, itens: checklist),
-              ],
-            ),
-
-            pw.SizedBox(height: 30),
-
-            // =================================================
-            // FOTOS
-            // =================================================
-            PdfSection.build(
-              template: template,
-              title: 'Registro Fotográfico',
-              children: [
-                pw.Row(
-                  crossAxisAlignment: pw.CrossAxisAlignment.start,
-                  children: [
-                    // FOTO INICIAL
-                    pw.Expanded(
-                      child: pw.Column(
-                        children: [
-                          pw.Text(
-                            'FOTO INICIAL',
-                            style: pw.TextStyle(
-                              fontWeight: pw.FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-
-                          pw.SizedBox(height: 8),
-
-                          fotoInicio != null
-                              ? pw.Container(
-                                  height: 180,
-                                  decoration: pw.BoxDecoration(
-                                    border: pw.Border.all(
-                                      color: PdfColors.grey400,
-                                    ),
-                                  ),
-                                  child: pw.Image(
-                                    pw.MemoryImage(fotoInicio),
-                                    fit: pw.BoxFit.cover,
-                                  ),
-                                )
-                              : pw.Container(
-                                  height: 180,
-                                  alignment: pw.Alignment.center,
-                                  decoration: pw.BoxDecoration(
-                                    border: pw.Border.all(
-                                      color: PdfColors.grey400,
-                                    ),
-                                  ),
-                                  child: pw.Text('Sem foto'),
-                                ),
-                        ],
-                      ),
-                    ),
-
-                    pw.SizedBox(width: 20),
-
-                    // FOTO FINAL
-                    pw.Expanded(
-                      child: pw.Column(
-                        children: [
-                          pw.Text(
-                            'FOTO FINAL',
-                            style: pw.TextStyle(
-                              fontWeight: pw.FontWeight.bold,
-                              fontSize: 12,
-                            ),
-                          ),
-
-                          pw.SizedBox(height: 8),
-
-                          fotoFim != null
-                              ? pw.Container(
-                                  height: 180,
-                                  decoration: pw.BoxDecoration(
-                                    border: pw.Border.all(
-                                      color: PdfColors.grey400,
-                                    ),
-                                  ),
-                                  child: pw.Image(
-                                    pw.MemoryImage(fotoFim),
-                                    fit: pw.BoxFit.cover,
-                                  ),
-                                )
-                              : pw.Container(
-                                  height: 180,
-                                  alignment: pw.Alignment.center,
-                                  decoration: pw.BoxDecoration(
-                                    border: pw.Border.all(
-                                      color: PdfColors.grey400,
-                                    ),
-                                  ),
-                                  child: pw.Text('Sem foto'),
-                                ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-
-            pw.SizedBox(height: 30),
-
-            // =================================================
-            // QR CODE
-            // =================================================
-            PdfQrCode.build(template: template, data: 'OS-$numeroOs'),
-
-            pw.SizedBox(height: 30),
-
-            // =================================================
-            // ASSINATURAS LADO A LADO
-            // =================================================
-            pw.Row(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-
-              children: [
-                pw.Expanded(
-                  child: PdfSignatureWidget.build(
-                    template: template,
-
-                    titulo: 'Assinatura do Técnico',
-
-                    nome: tecnicoNome,
-
-                    assinatura: assinaturaTecnico,
-                  ),
-                ),
-
-                pw.SizedBox(width: 20),
-
-                pw.Expanded(
-                  child: PdfSignatureWidget.build(
-                    template: template,
-
-                    titulo: 'Assinatura do Cliente',
-
-                    nome: cliente,
-
-                    assinatura: assinaturaCliente,
-                  ),
-                ),
-              ],
-            ),
+            pw.SizedBox(height: 8),
+            ...conteudo,
           ];
         },
       ),

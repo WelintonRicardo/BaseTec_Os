@@ -1,3 +1,6 @@
+
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -15,6 +18,8 @@ import 'funcionalidades/autenticacao/apresentacao/telas/tela_login.dart';
 
 import 'funcionalidades/adm/apresentacao/telas/tela_admin.dart';
 import 'funcionalidades/tecnico/apresentacao/telas/tela_tecnico.dart';
+
+import 'servicos/auth_service.dart';
 
 import 'compartilhado/tema/app_theme.dart';
 import 'compartilhado/tema/theme_controller.dart';
@@ -36,44 +41,39 @@ class BaseTecApp extends StatelessWidget {
 
     return ChangeNotifierProvider(
       create: (_) => ThemeController(),
-
       child: Consumer<ThemeController>(
         builder: (context, themeController, _) {
           return MultiRepositoryProvider(
             providers: [
-              RepositoryProvider<AuthRepository>.value(value: authRepository),
+              RepositoryProvider<AuthRepository>.value(
+                value: authRepository,
+              ),
             ],
-
             child: MultiBlocProvider(
               providers: [
                 BlocProvider<LoginCubit>(
                   create: (_) => LoginCubit(authRepository),
                 ),
-
-                BlocProvider<ControleOSCubit>(create: (_) => ControleOSCubit()),
+                BlocProvider<ControleOSCubit>(
+                  create: (_) => ControleOSCubit(),
+                ),
               ],
-
               child: MaterialApp(
                 debugShowCheckedModeBanner: false,
-
                 title: 'BaseTec ERP',
-
                 theme: AppTheme.light,
-
                 darkTheme: AppTheme.dark,
-
                 themeMode: themeController.isDark
                     ? ThemeMode.dark
                     : ThemeMode.light,
-
                 localizationsDelegates: const [
                   GlobalMaterialLocalizations.delegate,
                   GlobalWidgetsLocalizations.delegate,
                   GlobalCupertinoLocalizations.delegate,
                 ],
-
-                supportedLocales: const [Locale('pt', 'BR')],
-
+                supportedLocales: const [
+                  Locale('pt', 'BR'),
+                ],
                 home: const AuthGate(),
               ),
             ),
@@ -84,97 +84,158 @@ class BaseTecApp extends StatelessWidget {
   }
 }
 
-class AuthGate extends StatelessWidget {
+// =========================================================
+// AUTENTICAÇÃO E REDIRECIONAMENTO
+// =========================================================
+
+class AuthGate extends StatefulWidget {
   const AuthGate({super.key});
 
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  StreamSubscription<AuthState>? _authSubscription;
+
+  late Future<Widget> _telaFuture;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _telaFuture = _verificarTela();
+
+    _authSubscription = Supabase.instance.client.auth.onAuthStateChange
+        .listen((_) {
+      if (!mounted) return;
+
+      setState(() {
+        _telaFuture = _verificarTela();
+      });
+    });
+  }
+
+  // =======================================================
+  // IDENTIFICAR TELA DO USUÁRIO
+  // =======================================================
+
   Future<Widget> _verificarTela() async {
-    final supabase = Supabase.instance.client;
-
-    final user = supabase.auth.currentUser;
-
-    // =========================================================
-    // NÃO LOGADO
-    // =========================================================
+    final user = Supabase.instance.client.auth.currentUser;
 
     if (user == null) {
       return const TelaLogin();
     }
 
-    try {
-      // =======================================================
-      // BUSCA TÉCNICO
-      // =======================================================
+    final acesso = await AuthService.getUserRole();
 
-      final tecnico = await supabase
-          .from('tecnicos')
-          .select()
-          .eq('user_id', user.id)
-          .maybeSingle();
+    switch (acesso) {
+      case 'tecnico':
+        return const TelaTecnico();
 
-      // =======================================================
-      // USUÁRIO TÉCNICO
-      // =======================================================
+      case 'admin':
+      case 'gestor':
+        return const TelaAdmin();
 
-      if (tecnico != null) {
-        final acesso = (tecnico['acesso'] ?? '')
-            .toString()
-            .toUpperCase()
-            .trim();
-
-        if (acesso == 'TECNICO') {
-          return const TelaTecnico();
-        }
-      }
-
-      // =======================================================
-      // ADMIN / GESTOR
-      // =======================================================
-
-      return const TelaAdmin();
-    } catch (e) {
-      return const TelaLogin();
+      default:
+        throw Exception(
+          'Não foi possível identificar o nível de acesso '
+          'deste usuário. Verifique o cadastro em técnicos e perfis.',
+        );
     }
+  }
+
+  // =======================================================
+  // TENTAR NOVAMENTE
+  // =======================================================
+
+  void _tentarNovamente() {
+    setState(() {
+      _telaFuture = _verificarTela();
+    });
+  }
+
+  @override
+  void dispose() {
+    _authSubscription?.cancel();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final supabase = Supabase.instance.client;
-
-    return StreamBuilder<AuthState>(
-      stream: supabase.auth.onAuthStateChange,
-
+    return FutureBuilder<Widget>(
+      future: _telaFuture,
       builder: (context, snapshot) {
-        return FutureBuilder<Widget>(
-          future: _verificarTela(),
+        // =================================================
+        // CARREGANDO
+        // =================================================
 
-          builder: (context, telaSnapshot) {
-            // =================================================
-            // LOADING
-            // =================================================
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return Scaffold(
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+            body: const Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
 
-            if (telaSnapshot.connectionState == ConnectionState.waiting) {
-              return Scaffold(
-                backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+        // =================================================
+        // ERRO DE IDENTIFICAÇÃO
+        // =================================================
 
-                body: const Center(child: CircularProgressIndicator()),
-              );
-            }
+        if (snapshot.hasError) {
+          return Scaffold(
+            backgroundColor: Theme.of(context).scaffoldBackgroundColor,
+            body: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 56,
+                        color: Colors.orange,
+                      ),
+                      const SizedBox(height: 16),
+                      const Text(
+                        'Não foi possível identificar seu acesso',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 19,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        snapshot.error.toString(),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 24),
+                      ElevatedButton.icon(
+                        onPressed: _tentarNovamente,
+                        icon: const Icon(Icons.refresh),
+                        label: const Text('Tentar novamente'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
 
-            // =================================================
-            // TELA ENCONTRADA
-            // =================================================
+        // =================================================
+        // TELA IDENTIFICADA
+        // =================================================
 
-            if (telaSnapshot.hasData) {
-              return telaSnapshot.data!;
-            }
+        if (snapshot.hasData) {
+          return snapshot.data!;
+        }
 
-            // =================================================
-            // FALLBACK
-            // =================================================
-
-            return const TelaLogin();
-          },
-        );
+        return const TelaLogin();
       },
     );
   }

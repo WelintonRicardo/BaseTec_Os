@@ -1,5 +1,5 @@
-class RegrasOS {
 
+class RegrasOS {
   // ==========================================
   // STATUS INICIAIS
   // ==========================================
@@ -29,52 +29,46 @@ class RegrasOS {
   ];
 
   // ==========================================
+  // NORMALIZAR STATUS
+  // ==========================================
+
+  static String normalizarStatus(String? status) {
+    return (status ?? '')
+        .trim()
+        .toUpperCase()
+        .replaceAll('_', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  // ==========================================
   // PODE INICIAR EXECUÇÃO
   // ==========================================
 
-  static bool podeIniciarExecucao(
-    String? status,
-  ) {
+  static bool podeIniciarExecucao(String? status) {
+    if (status == null) return false;
 
-    if (status == null) {
-      return false;
-    }
-
-    return !statusFinais.contains(
-      status.toUpperCase(),
-    );
+    return !statusFinais.contains(normalizarStatus(status));
   }
 
   // ==========================================
   // STATUS FINAL
   // ==========================================
 
-  static bool isStatusFinal(
-    String? status,
-  ) {
-
-    if (status == null) {
-      return false;
-    }
-
-    return statusFinais.contains(
-      status.toUpperCase(),
-    );
+  static bool isStatusFinal(String? status) {
+    return statusFinais.contains(normalizarStatus(status));
   }
 
   // ==========================================
-  // STATUS EXECUÇÃO
+  // STATUS EM EXECUÇÃO
   // ==========================================
 
-  static bool isEmExecucao(
-    String? status,
-  ) {
-
-    if (status == null) {
-      return false;
-    }
-
-    return status.toUpperCase() ==
-        'EM_EXECUCAO';
+  static bool isEmExecucao(String? status) {
+    return normalizarStatus(status) == 'EM EXECUCAO';
   }
+
+  static const String statusDeslocamento = 'EM_DESLOCAMENTO';
+
+static bool isEmDeslocamento(String? status) {
+  return normalizarStatus(status) == 'EM DESLOCAMENTO';
+}
 }

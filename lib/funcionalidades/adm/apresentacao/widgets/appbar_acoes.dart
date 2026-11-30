@@ -14,6 +14,9 @@ import '../../../financeiro/apresentacao/telas/tela_financeiro.dart';
 import '../../../../compartilhado/layouts/layout_erp.dart';
 
 import '../../../financeiro/apresentacao/telas/tela_lancamentos.dart';
+import '../../../financeiro/receitas/apresentacao/telas/tela_receitas.dart';
+import '../../../financeiro/despesas/apresentacao/telas/tela_despesas.dart';
+import '../../../financeiro/contas_recorrentes/apresentacao/telas/tela_contas_recorrentes.dart';
 
 List<Widget> buildAppBarActions(BuildContext context) {
   return [
@@ -178,28 +181,14 @@ void _onMenuSelected(BuildContext context, String key) {
               const TelaLancamentos(),
 
               // RECEITAS
-              const Center(
-                child: Text(
-                  'Receitas',
-                  style: TextStyle(color: AppCores.textoBranco),
-                ),
-              ),
+              const TelaReceitas(),
 
               // DESPESAS
-              const Center(
-                child: Text(
-                  'Despesas',
-                  style: TextStyle(color: AppCores.textoBranco),
-                ),
-              ),
+              // DESPESAS
+              const TelaDespesas(),
 
               // CONTAS RECORRENTES
-              const Center(
-                child: Text(
-                  'Contas Recorrentes',
-                  style: TextStyle(color: AppCores.textoBranco),
-                ),
-              ),
+              const TelaContasRecorrentes(),
 
               // FLUXO CAIXA
               const Center(

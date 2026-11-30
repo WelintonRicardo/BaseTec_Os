@@ -22,12 +22,8 @@ class TelaCentralPdf extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    print('TELA CENTRAL PDF INICIADA');
-
     return ChangeNotifierProvider(
       create: (_) {
-        print('CRIANDO PDF CENTRAL CONTROLLER');
-
         return PdfCentralController()..inicializar();
       },
 
@@ -41,11 +37,7 @@ class _TelaCentralPdfBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    print('BUILD TELA CENTRAL PDF');
-
     final controller = context.watch<PdfCentralController>();
-
-    print('LOGO URL ATUAL => ${controller.logoUrl}');
 
     final PdfOsRepository osRepository = PdfOsRepository();
 
@@ -167,8 +159,6 @@ class _TelaCentralPdfBody extends StatelessWidget {
                         fit: BoxFit.contain,
 
                         errorBuilder: (context, error, stackTrace) {
-                          print('ERRO IMAGE NETWORK => $error');
-
                           return const Icon(
                             Icons.broken_image,
 
@@ -207,36 +197,20 @@ class _TelaCentralPdfBody extends StatelessWidget {
                     ),
 
                     onPressed: () async {
-                      print('====================================');
-
-                      print('BOTAO ENVIAR LOGO CLICADO');
-
-                      print('CHAMANDO controller.selecionarLogo()');
-
                       try {
                         await controller.selecionarLogo();
 
-                        print('FINALIZOU selecionarLogo()');
-
-                        print('LOGO URL => ${controller.logoUrl}');
-
                         if (!context.mounted) {
-                          print('CONTEXT NÃO MONTADO');
-
                           return;
                         }
 
                         if (controller.logoUrl != null) {
-                          print('UPLOAD SUCESSO');
-
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text('Logo atualizada com sucesso!'),
                             ),
                           );
                         } else {
-                          print('UPLOAD FALHOU - URL NULA');
-
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
                               content: Text('Erro ao enviar logo.'),
@@ -244,16 +218,10 @@ class _TelaCentralPdfBody extends StatelessWidget {
                           );
                         }
                       } catch (e, stack) {
-                        print('ERRO BOTAO UPLOAD => $e');
-
-                        print('STACK => $stack');
-
                         ScaffoldMessenger.of(
                           context,
                         ).showSnackBar(SnackBar(content: Text('Erro: $e')));
                       }
-
-                      print('====================================');
                     },
 
                     icon: const Icon(Icons.upload_rounded),
@@ -297,12 +265,8 @@ class _TelaCentralPdfBody extends StatelessWidget {
               // VISUALIZAR PDF REAL
               // ===================================
               onVisualizar: () async {
-                print('BOTAO VISUALIZAR PDF');
-
                 try {
                   final os = await osRepository.buscarPrimeiraOs();
-
-                  print('OS => $os');
 
                   if (os == null) {
                     if (!context.mounted) {
@@ -317,8 +281,6 @@ class _TelaCentralPdfBody extends StatelessWidget {
                   }
 
                   final tecnico = await tecnicoRepository.buscarTecnico();
-
-                  print('TECNICO => $tecnico');
 
                   if (tecnico == null) {
                     if (!context.mounted) {
@@ -339,16 +301,8 @@ class _TelaCentralPdfBody extends StatelessWidget {
                     tecnico: tecnico,
                   );
 
-                  print('PDF GERADO');
-
                   await PdfPreviewService.preview(pdfBytes);
-
-                  print('PDF PREVIEW OK');
                 } catch (e, stack) {
-                  print('ERRO PREVIEW PDF => $e');
-
-                  print('STACK => $stack');
-
                   if (!context.mounted) {
                     return;
                   }
@@ -363,8 +317,6 @@ class _TelaCentralPdfBody extends StatelessWidget {
               // DOWNLOAD
               // ===================================
               onBaixar: () {
-                print('BOTAO DOWNLOAD');
-
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Download PDF em desenvolvimento'),
@@ -376,8 +328,6 @@ class _TelaCentralPdfBody extends StatelessWidget {
               // COMPARTILHAR
               // ===================================
               onCompartilhar: () {
-                print('BOTAO COMPARTILHAR');
-
                 ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(
                     content: Text('Compartilhamento em desenvolvimento'),
@@ -389,11 +339,7 @@ class _TelaCentralPdfBody extends StatelessWidget {
               // SALVAR CONFIG
               // ===================================
               onSalvar: () async {
-                print('BOTAO SALVAR CONFIG');
-
                 await controller.salvarConfiguracoes();
-
-                print('CONFIG SALVA');
 
                 if (!context.mounted) {
                   return;

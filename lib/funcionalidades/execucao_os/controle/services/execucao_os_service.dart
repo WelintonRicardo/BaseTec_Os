@@ -1,6 +1,6 @@
+
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'dart:convert';
 
 class ExecucaoOSService {
   final supabase = Supabase.instance.client;
@@ -17,12 +17,15 @@ class ExecucaoOSService {
     required String observacaoFinal,
     required String statusFinal,
     required bool reparoEfetuado,
-    List<Map<String, dynamic>>? checklist, // <-- NOVO
+    String? modeloChecklist,
+    List<Map<String, dynamic>>? checklist,
+    Map<String, dynamic>? dadosTecnicos,
   }) async {
     try {
       debugPrint('================================');
       debugPrint('SALVAR EXECUCAO COMPLETA');
       debugPrint('EXECUCAO ID: $execucaoId');
+      debugPrint('MODELO CHECKLIST: $modeloChecklist');
 
       if (execucaoId.trim().isEmpty) {
         throw Exception('Execução ID inválido');
@@ -36,7 +39,17 @@ class ExecucaoOSService {
         'status_final': statusFinal,
         'reparo_efetuado': reparoEfetuado,
         'updated_at': DateTime.now().toIso8601String(),
-        if (checklist != null) 'checklist': jsonEncode(checklist), // <-- aqui
+
+        // Identifica o modelo utilizado na execução.
+        if (modeloChecklist != null && modeloChecklist.isNotEmpty)
+          'modelo_checklist': modeloChecklist,
+
+        // Checklist tradicional.
+        if (checklist != null) 'checklist': checklist,
+
+        // Checklist inteligente.
+        if (dadosTecnicos != null)
+          'dados_tecnicos': dadosTecnicos,
       };
 
       debugPrint('DADOS ENVIADOS:');
@@ -97,10 +110,6 @@ class ExecucaoOSService {
         throw Exception('Ordem de serviço inválida');
       }
 
-      // =========================================================
-      // ATUALIZA EXECUÇÃO
-      // =========================================================
-
       final dadosExecucao = {
         'fim_execucao': DateTime.now().toIso8601String(),
         'duracao_segundos': duracaoSegundos,
@@ -119,14 +128,8 @@ class ExecucaoOSService {
         throw Exception('Falha ao finalizar execução no banco');
       }
 
-      debugPrint('================================');
       debugPrint('EXECUÇÃO FINALIZADA');
       debugPrint(responseExecucao.toString());
-      debugPrint('================================');
-
-      // =========================================================
-      // ATUALIZA STATUS DA OS
-      // =========================================================
 
       final responseOs = await supabase
           .from('ordens_servico')
@@ -141,14 +144,8 @@ class ExecucaoOSService {
         throw Exception('Falha ao atualizar status da OS');
       }
 
-      debugPrint('================================');
       debugPrint('STATUS OS ATUALIZADO');
       debugPrint(responseOs.toString());
-      debugPrint('================================');
-
-      // =========================================================
-      // BUSCAR EXECUÇÃO FINAL
-      // =========================================================
 
       final execucaoFinal = await supabase
           .from('execucoes_os')
@@ -160,22 +157,16 @@ class ExecucaoOSService {
         throw Exception('Execução final não encontrada');
       }
 
-      debugPrint('================================');
       debugPrint('EXECUCAO FINAL BANCO');
       debugPrint(execucaoFinal.toString());
-      debugPrint('================================');
     } on PostgrestException catch (e) {
       debugPrint('POSTGREST ERROR FINALIZAR');
       debugPrint(e.message);
-
       throw Exception('Erro banco finalizar execução: ${e.message}');
     } catch (e, stack) {
-      debugPrint('================================');
       debugPrint('ERRO FINALIZAR EXECUCAO');
       debugPrint(e.toString());
       debugPrint(stack.toString());
-      debugPrint('================================');
-
       rethrow;
     }
   }

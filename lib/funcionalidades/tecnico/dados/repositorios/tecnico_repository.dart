@@ -1,6 +1,7 @@
 // lib/funcionalidades/tecnico/dados/repositorios/tecnico_repository.dart
 
 import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:flutter/foundation.dart';
 
 class TecnicoRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -19,135 +20,129 @@ class TecnicoRepository {
   // ======================================================
 
   Future<Map<String, dynamic>> carregarDashboardTecnico() async {
-  try {
-    // ======================================================
-    // USUÁRIO LOGADO
-    // ======================================================
+    try {
+      // ======================================================
+      // USUÁRIO LOGADO
+      // ======================================================
 
-    final user = _supabase.auth.currentUser;
+      final user = _supabase.auth.currentUser;
 
-    if (user == null) {
-      throw Exception('Usuário não autenticado');
-    }
+      if (user == null) {
+        throw Exception('Usuário não autenticado');
+      }
 
-    // ======================================================
-    // TÉCNICO
-    // ======================================================
+      // ======================================================
+      // TÉCNICO
+      // ======================================================
 
-    final tecnico = await _supabase
-        .from('tecnicos')
-        .select()
-        .eq('user_id', user.id)
-        .maybeSingle();
-
-    if (tecnico == null) {
-      throw Exception('Técnico não encontrado');
-    }
-
-    // ======================================================
-    // EMPRESA
-    // ======================================================
-
-    String empresaNome = 'Empresa';
-
-    final empresaId = tecnico['empresa_id'];
-
-    if (empresaId != null) {
-      final empresa = await _supabase
-          .from('empresas')
-          .select('nome')
-          .eq('id', empresaId)
+      final tecnico = await _supabase
+          .from('tecnicos')
+          .select()
+          .eq('user_id', user.id)
           .maybeSingle();
 
-      if (empresa != null) {
-        empresaNome = empresa['nome'] ?? 'Empresa';
+      if (tecnico == null) {
+        throw Exception('Técnico não encontrado');
       }
-    }
 
-    // ======================================================
-    // ORDENS DE SERVIÇO
-    // ======================================================
+      // ======================================================
+      // EMPRESA
+      // ======================================================
 
-    final ordens = await _supabase
-        .from('ordens_servico')
-        .select()
-        .eq('tecnico_id', tecnico['id']);
+      String empresaNome = 'Empresa';
 
-    // ======================================================
-    // CONTADORES
-    // ======================================================
+      final empresaId = tecnico['empresa_id'];
 
-    int concluidos = 0;
-    int pendentes = 0;
-    int aguardandoPeca = 0;
-    int ausentes = 0;
+      if (empresaId != null) {
+        final empresa = await _supabase
+            .from('empresas')
+            .select('nome')
+            .eq('id', empresaId)
+            .maybeSingle();
 
-    for (final os in ordens) {
-      final status = (os['status'] ?? '')
-          .toString()
-          .trim()
-          .toLowerCase();
-          
-
-      switch (status) {
-        case 'concluido':
-        case 'concluida':
-          concluidos++;
-          break;
-
-        case 'pendente':
-          pendentes++;
-          break;
-
-        case 'aguardando_peca':
-          aguardandoPeca++;
-          break;
-
-        case 'cliente ausente':
-          ausentes++;
-          break;
+        if (empresa != null) {
+          empresaNome = empresa['nome'] ?? 'Empresa';
+        }
       }
+
+      // ======================================================
+      // ORDENS DE SERVIÇO
+      // ======================================================
+
+      final ordens = await _supabase
+          .from('ordens_servico')
+          .select()
+          .eq('tecnico_id', tecnico['id'])
+          .eq('deletado', false);
+
+      // ======================================================
+      // CONTADORES
+      // ======================================================
+
+      int concluidos = 0;
+      int pendentes = 0;
+      int aguardandoPeca = 0;
+      int ausentes = 0;
+
+      for (final os in ordens) {
+        final status = (os['status'] ?? '').toString().trim().toLowerCase();
+
+        switch (status) {
+          case 'concluido':
+          case 'concluida':
+            concluidos++;
+            break;
+
+          case 'pendente':
+            pendentes++;
+            break;
+
+          case 'aguardando_peca':
+            aguardandoPeca++;
+            break;
+
+          case 'cliente ausente':
+          case 'cliente_ausente':
+            ausentes++;
+            break;
+        }
+      }
+
+      // ======================================================
+      // TOTAL REAL
+      // ======================================================
+
+      final totalOS = concluidos + pendentes + aguardandoPeca + ausentes;
+
+      // ======================================================
+      // RETORNO
+      // ======================================================
+
+      return {
+        'empresa': empresaNome,
+        'nomeTecnico': tecnico['nome'] ?? 'Técnico',
+
+        'concluidos': concluidos,
+        'pendentes': pendentes,
+        'aguardandoPeca': aguardandoPeca,
+        'ausentes': ausentes,
+
+        'totalMes': totalOS,
+      };
+    } catch (e) {
+      return {
+        'empresa': 'Empresa',
+        'nomeTecnico': 'Técnico',
+
+        'concluidos': 0,
+        'pendentes': 0,
+        'aguardandoPeca': 0,
+        'ausentes': 0,
+
+        'totalMes': 0,
+      };
     }
-
-    // ======================================================
-    // TOTAL REAL
-    // ======================================================
-
-    final totalOS =
-        concluidos +
-        pendentes +
-        aguardandoPeca +
-        ausentes;
-
-    // ======================================================
-    // RETORNO
-    // ======================================================
-
-    return {
-      'empresa': empresaNome,
-      'nomeTecnico': tecnico['nome'] ?? 'Técnico',
-
-      'concluidos': concluidos,
-      'pendentes': pendentes,
-      'aguardandoPeca': aguardandoPeca,
-      'ausentes': ausentes,
-
-      'totalMes': totalOS,
-    };
-  } catch (e) {
-    return {
-      'empresa': 'Empresa',
-      'nomeTecnico': 'Técnico',
-
-      'concluidos': 0,
-      'pendentes': 0,
-      'aguardandoPeca': 0,
-      'ausentes': 0,
-
-      'totalMes': 0,
-    };
   }
-}
 
   // ======================================================
   // LISTAR TÉCNICOS
@@ -235,27 +230,23 @@ class TecnicoRepository {
   // ======================================================
 
   Future<Map<String, dynamic>?> buscarTecnicoLogado() async {
-    try {
-      final user = _supabase.auth.currentUser;
+    final user = _supabase.auth.currentUser;
 
-      if (user == null) {
-        return null;
-      }
+    if (user == null) {
+      throw Exception('Usuário não autenticado.');
+    }
 
-      final tecnico = await _supabase
-          .from('tecnicos')
-          .select()
-          .eq('user_id', user.id)
-          .maybeSingle();
+    final tecnico = await _supabase
+        .from('tecnicos')
+        .select()
+        .eq('user_id', user.id)
+        .maybeSingle();
 
-      if (tecnico == null) {
-        return null;
-      }
-
-      return Map<String, dynamic>.from(tecnico);
-    } catch (e) {
+    if (tecnico == null) {
       return null;
     }
+
+    return Map<String, dynamic>.from(tecnico);
   }
 
   // ======================================================
@@ -267,37 +258,156 @@ class TecnicoRepository {
     required DateTime data,
   }) async {
     try {
-      // ==================================================
-      // BUSCA TODAS AS OS DO TÉCNICO
-      // ==================================================
-
       final response = await _supabase
           .from('ordens_servico')
           .select()
           .eq('tecnico_id', tecnicoId)
+          .eq('deletado', false)
           .order('janela_inicio_agendada', ascending: true);
 
-      // ==================================================
-      // FILTRO MANUAL DA DATA
-      // ==================================================
+      // Normaliza a data selecionada para o calendário local.
+      final dataLocal = DateTime(
+        data.toLocal().year,
+        data.toLocal().month,
+        data.toLocal().day,
+      );
 
-      final listaFiltrada = response.where((os) {
-        final dataOsString = os['janela_inicio_agendada'];
+      final listaFiltrada = <Map<String, dynamic>>[];
 
-        if (dataOsString == null) {
-          return false;
+      for (final item in response) {
+        final valorData = item['janela_inicio_agendada'];
+
+        if (valorData == null) continue;
+
+        final dataOS = DateTime.tryParse(valorData.toString());
+
+        if (dataOS == null) continue;
+
+        // Converte UTC para horário local antes de comparar.
+        final dataLocalOS = dataOS.toLocal();
+
+        final mesmoDia =
+            dataLocalOS.year == dataLocal.year &&
+            dataLocalOS.month == dataLocal.month &&
+            dataLocalOS.day == dataLocal.day;
+
+        if (mesmoDia) {
+          listaFiltrada.add(Map<String, dynamic>.from(item));
         }
+      }
 
-        final dataOs = DateTime.parse(dataOsString);
+      // Mantém a sequência cronológica para o planejador.
+      listaFiltrada.sort((a, b) {
+        final dataA = DateTime.tryParse(
+          a['janela_inicio_agendada']?.toString() ?? '',
+        );
 
-        return dataOs.year == data.year &&
-            dataOs.month == data.month &&
-            dataOs.day == data.day;
-      }).toList();
+        final dataB = DateTime.tryParse(
+          b['janela_inicio_agendada']?.toString() ?? '',
+        );
 
-      return List<Map<String, dynamic>>.from(listaFiltrada);
-    } catch (e) {
+        if (dataA == null) return 1;
+        if (dataB == null) return -1;
+
+        return dataA.compareTo(dataB);
+      });
+
+      debugPrint(
+        'ROTA: ${listaFiltrada.length} OS encontradas para '
+        '${dataLocal.day}/${dataLocal.month}/${dataLocal.year}',
+      );
+
+      for (final os in listaFiltrada) {
+        debugPrint(
+          'ROTA DADOS | '
+          'OS: ${os['id']} | '
+          'Assistência: ${os['numero_assistencia']} | '
+          'Agendamento: ${os['janela_inicio_agendada']} | '
+          'Latitude: ${os['latitude_local']} | '
+          'Longitude: ${os['longitude_local']} | '
+          'Ordem: ${os['ordem_rota']}',
+        );
+      }
+
+      return listaFiltrada;
+    } catch (e, stackTrace) {
+      debugPrint('ERRO BUSCAR OS DO TÉCNICO: $e');
+      debugPrint('$stackTrace');
       return [];
     }
+  }
+
+  // ======================================================
+  // INICIAR DESLOCAMENTO DE UMA OS
+  // ======================================================
+
+  Future<Map<String, dynamic>> iniciarDeslocamentoOS({
+    required dynamic ordemServicoId,
+  }) async {
+    try {
+      if (ordemServicoId == null) {
+        throw Exception('ID da OS não informado.');
+      }
+
+      final id = ordemServicoId is num
+          ? ordemServicoId.toInt()
+          : int.parse(ordemServicoId.toString());
+
+      final resposta = await _supabase.rpc(
+        'iniciar_deslocamento_os',
+        params: {'p_os_id': id},
+      );
+
+      if (resposta is Map) {
+        return Map<String, dynamic>.from(resposta);
+      }
+
+      throw Exception('Resposta inválida ao iniciar deslocamento.');
+    } catch (e) {
+      debugPrint('Erro ao iniciar deslocamento: $e');
+      rethrow;
+    }
+  }
+
+  // ======================================================
+  // BUSCAR EXECUÇÃO ATIVA DO TÉCNICO
+  // ======================================================
+
+  Future<Map<String, dynamic>?> buscarExecucaoAtiva({
+    required String tecnicoId,
+  }) async {
+    final resposta = await _supabase
+        .from('execucoes_os')
+        .select()
+        .eq('tecnico_id', tecnicoId)
+        .eq('status_execucao', 'EM_EXECUCAO')
+        .order('inicio_execucao', ascending: false)
+        .limit(1)
+        .maybeSingle();
+
+    if (resposta == null) return null;
+
+    return Map<String, dynamic>.from(resposta);
+  }
+
+  // ======================================================
+  // BUSCAR DESLOCAMENTO ATIVO DO TÉCNICO
+  // ======================================================
+
+  Future<Map<String, dynamic>?> buscarDeslocamentoAtivo({
+    required String tecnicoId,
+  }) async {
+    final resposta = await _supabase
+        .from('deslocamentos_os')
+        .select()
+        .eq('tecnico_id', tecnicoId)
+        .eq('status', 'em_andamento')
+        .order('inicio_em', ascending: false)
+        .limit(1)
+        .maybeSingle();
+
+    if (resposta == null) return null;
+
+    return Map<String, dynamic>.from(resposta);
   }
 }

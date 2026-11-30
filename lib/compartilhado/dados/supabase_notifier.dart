@@ -1,4 +1,3 @@
-// lib/compartilhado/dados/supabase_notifier.dart
 
 import 'dart:async';
 
@@ -13,8 +12,7 @@ class SupabaseNotifier {
 
   factory SupabaseNotifier() => _instance;
 
-  final SupabaseClient client =
-      Supabase.instance.client;
+  final SupabaseClient client = Supabase.instance.client;
 
   bool _started = false;
 
@@ -41,23 +39,18 @@ class SupabaseNotifier {
     _started = true;
 
     _iniciarOrdensServico();
-
     _iniciarExecucoesOS();
-
     _iniciarPerfis();
 
-    debugPrint(
-      'SupabaseNotifier iniciado',
-    );
+    debugPrint('SupabaseNotifier iniciado');
   }
 
   // =====================================================
-  // ORDENS SERVIÇO
+  // ORDENS DE SERVIÇO
   // =====================================================
 
   void _iniciarOrdensServico() {
-    _osChannel =
-        client.channel('public:ordens_servico');
+    _osChannel = client.channel('public:ordens_servico');
 
     _osChannel!
         .onPostgresChanges(
@@ -66,26 +59,22 @@ class SupabaseNotifier {
           table: 'ordens_servico',
           callback: (payload) {
             _osController.add({
+              'tabela': 'ordens_servico',
               'event': payload.eventType.name,
               'new': payload.newRecord,
               'old': payload.oldRecord,
-              
             });
-            
           },
-          
         )
         .subscribe();
   }
-  
 
   // =====================================================
   // EXECUÇÕES OS
   // =====================================================
 
   void _iniciarExecucoesOS() {
-    _execucaoChannel =
-        client.channel('public:execucoes_os');
+    _execucaoChannel = client.channel('public:execucoes_os');
 
     _execucaoChannel!
         .onPostgresChanges(
@@ -94,6 +83,7 @@ class SupabaseNotifier {
           table: 'execucoes_os',
           callback: (payload) {
             _execucaoController.add({
+              'tabela': 'execucoes_os',
               'event': payload.eventType.name,
               'new': payload.newRecord,
               'old': payload.oldRecord,
@@ -108,8 +98,7 @@ class SupabaseNotifier {
   // =====================================================
 
   void _iniciarPerfis() {
-    _perfilChannel =
-        client.channel('public:perfis');
+    _perfilChannel = client.channel('public:perfis');
 
     _perfilChannel!
         .onPostgresChanges(
@@ -118,6 +107,7 @@ class SupabaseNotifier {
           table: 'perfis',
           callback: (payload) {
             _perfilController.add({
+              'tabela': 'perfis',
               'event': payload.eventType.name,
               'new': payload.newRecord,
               'old': payload.oldRecord,
@@ -131,24 +121,18 @@ class SupabaseNotifier {
   // STREAMS
   // =====================================================
 
-  Stream<Map<String, dynamic>>
-      onOrdensServicoChange() {
+  Stream<Map<String, dynamic>> onOrdensServicoChange() {
     iniciar();
-
     return _osController.stream;
   }
 
-  Stream<Map<String, dynamic>>
-      onExecucoesOSChange() {
+  Stream<Map<String, dynamic>> onExecucoesOSChange() {
     iniciar();
-
     return _execucaoController.stream;
   }
 
-  Stream<Map<String, dynamic>>
-      onProfilesChange() {
+  Stream<Map<String, dynamic>> onProfilesChange() {
     iniciar();
-
     return _perfilController.stream;
   }
 
@@ -161,10 +145,12 @@ class SupabaseNotifier {
     await _execucaoChannel?.unsubscribe();
     await _perfilChannel?.unsubscribe();
 
-    await _osController.close();
-    await _execucaoController.close();
-    await _perfilController.close();
+    _osChannel = null;
+    _execucaoChannel = null;
+    _perfilChannel = null;
 
     _started = false;
+
+    debugPrint('SupabaseNotifier finalizado');
   }
 }

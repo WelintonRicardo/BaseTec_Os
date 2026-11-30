@@ -1,3 +1,4 @@
+
 import 'package:flutter/material.dart';
 
 import '../tema_cores.dart';
@@ -35,16 +36,14 @@ class _SidebarErpState extends State<SidebarErp> {
   Widget build(BuildContext context) {
     return AnimatedContainer(
       duration: const Duration(milliseconds: 250),
-
       width: expandido ? 280 : 95,
-
       decoration: BoxDecoration(
         gradient: AppCores.gradienteCard,
-
         border: Border(
-          right: BorderSide(color: Colors.white.withOpacity(0.05)),
+          right: BorderSide(
+            color: Colors.white.withOpacity(0.05),
+          ),
         ),
-
         boxShadow: [
           BoxShadow(
             color: Colors.black.withOpacity(0.25),
@@ -53,7 +52,6 @@ class _SidebarErpState extends State<SidebarErp> {
           ),
         ],
       ),
-
       child: Column(
         children: [
           // ===================================================
@@ -62,31 +60,28 @@ class _SidebarErpState extends State<SidebarErp> {
           Container(
             height: 90,
             padding: const EdgeInsets.symmetric(horizontal: 18),
-
             child: Row(
               children: [
                 Container(
                   height: 48,
                   width: 48,
-
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(16),
-
                     gradient: const LinearGradient(
-                      colors: [AppCores.primaria, AppCores.graficoAzul],
+                      colors: [
+                        AppCores.primaria,
+                        AppCores.graficoAzul,
+                      ],
                     ),
                   ),
-
                   child: const Icon(
                     Icons.stacked_line_chart_rounded,
                     color: Colors.white,
                     size: 28,
                   ),
                 ),
-
                 if (expandido) ...[
                   const SizedBox(width: 14),
-
                   const Expanded(
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
@@ -94,19 +89,15 @@ class _SidebarErpState extends State<SidebarErp> {
                       children: [
                         Text(
                           'WP Finance',
-
                           style: TextStyle(
                             color: AppCores.textoBranco,
                             fontSize: 18,
                             fontWeight: FontWeight.bold,
                           ),
                         ),
-
                         SizedBox(height: 4),
-
                         Text(
                           'ERP Premium',
-
                           style: TextStyle(
                             color: AppCores.textoCinza,
                             fontSize: 12,
@@ -116,28 +107,23 @@ class _SidebarErpState extends State<SidebarErp> {
                     ),
                   ),
                 ],
-
                 InkWell(
                   borderRadius: BorderRadius.circular(12),
-
                   onTap: () {
                     setState(() {
                       expandido = !expandido;
                     });
                   },
-
                   child: Container(
                     padding: const EdgeInsets.all(8),
-
                     decoration: BoxDecoration(
                       color: Colors.white.withOpacity(0.04),
-
                       borderRadius: BorderRadius.circular(12),
                     ),
-
                     child: Icon(
-                      expandido ? Icons.menu_open_rounded : Icons.menu_rounded,
-
+                      expandido
+                          ? Icons.menu_open_rounded
+                          : Icons.menu_rounded,
                       color: AppCores.textoBranco,
                       size: 22,
                     ),
@@ -147,7 +133,10 @@ class _SidebarErpState extends State<SidebarErp> {
             ),
           ),
 
-          Divider(color: Colors.white.withOpacity(0.05), height: 1),
+          Divider(
+            color: Colors.white.withOpacity(0.05),
+            height: 1,
+          ),
 
           const SizedBox(height: 18),
 
@@ -157,35 +146,26 @@ class _SidebarErpState extends State<SidebarErp> {
           Expanded(
             child: ListView.builder(
               padding: const EdgeInsets.symmetric(horizontal: 14),
-
               itemCount: menus.length,
-
               itemBuilder: (context, index) {
                 final item = menus[index];
-
                 final ativo = widget.paginaAtual == index;
 
                 return Padding(
                   padding: const EdgeInsets.only(bottom: 10),
-
                   child: InkWell(
                     borderRadius: BorderRadius.circular(18),
-
                     onTap: () {
                       widget.onSelecionarPagina(index);
                     },
-
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 200),
-
                       padding: const EdgeInsets.symmetric(
                         horizontal: 16,
                         vertical: 16,
                       ),
-
                       decoration: BoxDecoration(
                         borderRadius: BorderRadius.circular(18),
-
                         gradient: ativo
                             ? LinearGradient(
                                 colors: [
@@ -194,40 +174,31 @@ class _SidebarErpState extends State<SidebarErp> {
                                 ],
                               )
                             : null,
-
                         border: Border.all(
                           color: ativo
                               ? AppCores.primaria.withOpacity(0.25)
                               : Colors.transparent,
                         ),
                       ),
-
                       child: Row(
                         children: [
                           Icon(
                             item['icone'],
-
                             color: ativo
                                 ? AppCores.textoBranco
                                 : AppCores.textoCinza,
-
                             size: 24,
                           ),
-
                           if (expandido) ...[
                             const SizedBox(width: 16),
-
                             Expanded(
                               child: Text(
                                 item['titulo'],
-
                                 style: TextStyle(
                                   color: ativo
                                       ? AppCores.textoBranco
                                       : AppCores.textoCinza,
-
                                   fontSize: 15,
-
                                   fontWeight: ativo
                                       ? FontWeight.bold
                                       : FontWeight.w500,
@@ -249,48 +220,41 @@ class _SidebarErpState extends State<SidebarErp> {
           // ===================================================
           Padding(
             padding: const EdgeInsets.all(18),
-
             child: Container(
               padding: const EdgeInsets.all(16),
-
               decoration: BoxDecoration(
                 color: Colors.white.withOpacity(0.03),
-
                 borderRadius: BorderRadius.circular(20),
-
-                border: Border.all(color: Colors.white.withOpacity(0.05)),
+                border: Border.all(
+                  color: Colors.white.withOpacity(0.05),
+                ),
               ),
-
               child: Row(
                 children: [
                   CircleAvatar(
                     radius: 22,
                     backgroundColor: AppCores.primaria,
-
-                    child: const Icon(Icons.person, color: Colors.white),
+                    child: const Icon(
+                      Icons.person,
+                      color: Colors.white,
+                    ),
                   ),
-
                   if (expandido) ...[
                     const SizedBox(width: 14),
-
                     const Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             'Administrador',
-
                             style: TextStyle(
                               color: AppCores.textoBranco,
                               fontWeight: FontWeight.bold,
                             ),
                           ),
-
                           SizedBox(height: 4),
-
                           Text(
                             'Plano Premium',
-
                             style: TextStyle(
                               color: AppCores.textoCinza,
                               fontSize: 12,

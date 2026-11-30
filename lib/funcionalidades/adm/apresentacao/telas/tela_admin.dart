@@ -22,6 +22,7 @@ import '../../../adm/apresentacao/widgets/lista_os_dia.dart';
 
 import 'package:flutter/services.dart';
 import '../../../../compartilhado/pdf/servicos/servico_compartilhamento_os.dart';
+import '../../../rota/planejamento/planejador_rota_service.dart';
 
 class TelaAdmin extends StatefulWidget {
   const TelaAdmin({super.key});
@@ -57,6 +58,119 @@ class _TelaAdminState extends State<TelaAdmin> {
     super.initState();
     _carregarEmpresaId();
     _escutarMudancas();
+  }
+
+  Future<List<Map<String, dynamic>>> _planejarOrdensAdministrador(
+    List<Map<String, dynamic>> ordens,
+    List<Map<String, dynamic>> tecnicos,
+  ) async {
+    final planejador = PlanejadorRotaService();
+
+    // Mantém uma cópia independente das OS recebidas do banco.
+    final resultado = ordens
+        .map((os) => Map<String, dynamic>.from(os))
+        .toList();
+
+    for (final tecnico in tecnicos) {
+      final tecnicoId = tecnico['id']?.toString();
+
+      if (tecnicoId == null) continue;
+
+      final indicesDoTecnico = <int>[];
+
+      for (int i = 0; i < resultado.length; i++) {
+        if (resultado[i]['tecnico_id']?.toString() == tecnicoId) {
+          indicesDoTecnico.add(i);
+        }
+      }
+
+      // Agrupa as OS desse técnico por dia.
+      final gruposPorDia = <String, List<int>>{};
+
+      for (final indice in indicesDoTecnico) {
+        final valorData = resultado[indice]['janela_inicio_agendada'];
+
+        if (valorData == null) continue;
+
+        try {
+          final data = DateTime.parse(valorData.toString()).toLocal();
+
+          final chave = '${data.year}-${data.month}-${data.day}';
+
+          gruposPorDia.putIfAbsent(chave, () => []);
+          gruposPorDia[chave]!.add(indice);
+        } catch (_) {
+          continue;
+        }
+      }
+
+      // Executa o mesmo planejamento para cada dia do técnico.
+      for (final indicesDoDia in gruposPorDia.values) {
+        final ordensDoDia = indicesDoDia
+            .map((indice) => Map<String, dynamic>.from(resultado[indice]))
+            .toList();
+
+        final planejamento = await planejador.organizar(
+          tecnico: tecnico,
+          ordens: ordensDoDia,
+        );
+
+        // Atualiza a lista geral com os resultados calculados.
+        for (final ordemPlanejada in planejamento.ordens) {
+          final id = ordemPlanejada['id']?.toString();
+
+          if (id == null) continue;
+
+          final indiceOriginal = resultado.indexWhere(
+            (item) => item['id']?.toString() == id,
+          );
+
+          if (indiceOriginal != -1) {
+            resultado[indiceOriginal] = Map<String, dynamic>.from(
+              ordemPlanejada,
+            );
+          }
+        }
+      }
+    }
+
+    // Organiza os blocos por técnico e mantém a sequência da rota
+    // dentro de cada técnico.
+    resultado.sort((a, b) {
+      final tecnicoA = (a['tecnico_id'] ?? '').toString();
+      final tecnicoB = (b['tecnico_id'] ?? '').toString();
+
+      final comparacaoTecnico = tecnicoA.compareTo(tecnicoB);
+
+      if (comparacaoTecnico != 0) {
+        return comparacaoTecnico;
+      }
+
+      final ordemA = int.tryParse(a['ordem_rota']?.toString() ?? '');
+      final ordemB = int.tryParse(b['ordem_rota']?.toString() ?? '');
+
+      if (ordemA != null && ordemB != null) {
+        return ordemA.compareTo(ordemB);
+      }
+
+      if (ordemA != null) return -1;
+      if (ordemB != null) return 1;
+
+      final dataA = DateTime.tryParse(
+        a['janela_inicio_agendada']?.toString() ?? '',
+      );
+
+      final dataB = DateTime.tryParse(
+        b['janela_inicio_agendada']?.toString() ?? '',
+      );
+
+      if (dataA == null) return 1;
+      if (dataB == null) return -1;
+
+      return dataA.compareTo(dataB);
+    });
+
+    return resultado;
   }
 
   //=========================================@override
@@ -153,6 +267,17 @@ class _TelaAdminState extends State<TelaAdmin> {
             concluidas + pendentes + aguardandoPeca + clienteAusente;
       }
 
+      final ordensCarregadas = List<Map<String, dynamic>>.from(
+        os.map((item) => Map<String, dynamic>.from(item)),
+      );
+
+      final ordensPlanejadas = await _planejarOrdensAdministrador(
+        ordensCarregadas,
+        List<Map<String, dynamic>>.from(
+          tecnicos.map((item) => Map<String, dynamic>.from(item)),
+        ),
+      );
+
       if (!mounted || _disposed) {
         return;
       }
@@ -161,14 +286,162 @@ class _TelaAdminState extends State<TelaAdmin> {
         _usuarios = usuarios;
         _tecnicos = tecnicos;
 
-        _ordensServicoOriginal = List<Map<String, dynamic>>.from(os);
+        _ordensServicoOriginal = ordensPlanejadas;
 
-        _ordensServico = List<Map<String, dynamic>>.from(os);
+        _ordensServico = List<Map<String, dynamic>>.from(ordensPlanejadas);
       });
     } catch (e, s) {
       debugPrint("ERRO: $e");
       debugPrint(s.toString());
     }
+  }
+
+  // ======================================================
+  // PLANEJA AS OS DO ADMINISTRADOR
+  // Utiliza o mesmo serviço da tela do técnico.
+  // Separa por técnico e por dia.
+  // ======================================================
+
+  Future<List<Map<String, dynamic>>> _planejarOrdensDoAdmin({
+    required List<dynamic> ordens,
+    required List<Map<String, dynamic>> tecnicos,
+  }) async {
+    final planejador = PlanejadorRotaService();
+
+    // Localiza os dados de cada técnico.
+    final tecnicosPorId = <String, Map<String, dynamic>>{};
+
+    for (final tecnico in tecnicos) {
+      final id = tecnico['id']?.toString();
+
+      if (id != null && id.isNotEmpty) {
+        tecnicosPorId[id] = tecnico;
+      }
+    }
+
+    // Agrupa as OS por técnico e data agendada.
+    final grupos = <String, List<Map<String, dynamic>>>{};
+
+    // Guarda as informações do técnico de cada grupo.
+    final tecnicosDosGrupos = <String, Map<String, dynamic>>{};
+
+    // Mantém uma cópia das OS originais.
+    final ordensOriginais = ordens
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+
+    for (final ordem in ordensOriginais) {
+      final tecnicoId = ordem['tecnico_id']?.toString();
+      final dataAgendada = ordem['janela_inicio_agendada']?.toString();
+
+      if (tecnicoId == null || dataAgendada == null) {
+        continue;
+      }
+
+      final tecnico = tecnicosPorId[tecnicoId];
+
+      if (tecnico == null) {
+        continue;
+      }
+
+      final data = DateTime.tryParse(dataAgendada)?.toLocal();
+
+      if (data == null) {
+        continue;
+      }
+
+      final dataKey =
+          '${data.year}-${data.month.toString().padLeft(2, '0')}-${data.day.toString().padLeft(2, '0')}';
+
+      final chaveGrupo = '${tecnicoId}_$dataKey';
+
+      grupos.putIfAbsent(chaveGrupo, () => []);
+      grupos[chaveGrupo]!.add(ordem);
+
+      tecnicosDosGrupos[chaveGrupo] = tecnico;
+    }
+
+    // Guarda as OS já planejadas pelo mesmo serviço do técnico.
+    final ordensPlanejadasPorId = <String, Map<String, dynamic>>{};
+
+    for (final entrada in grupos.entries) {
+      final tecnico = tecnicosDosGrupos[entrada.key];
+
+      if (tecnico == null) continue;
+
+      final resultado = await planejador.organizar(
+        tecnico: tecnico,
+        ordens: entrada.value,
+      );
+
+      for (final ordemPlanejada in resultado.ordens) {
+        final id = ordemPlanejada['id']?.toString();
+
+        if (id != null) {
+          ordensPlanejadasPorId[id] = ordemPlanejada;
+        }
+      }
+    }
+
+    // Reaproveita as OS planejadas e mantém as demais sem alteração.
+    final resultadoFinal = <Map<String, dynamic>>[];
+
+    for (final ordemOriginal in ordensOriginais) {
+      final id = ordemOriginal['id']?.toString();
+
+      final ordemPlanejada = id == null ? null : ordensPlanejadasPorId[id];
+
+      resultadoFinal.add(ordemPlanejada ?? ordemOriginal);
+    }
+
+    // Ordena por data, técnico e sequência da rota.
+    resultadoFinal.sort((a, b) {
+      final dataA = DateTime.tryParse(
+        a['janela_inicio_agendada']?.toString() ?? '',
+      )?.toLocal();
+
+      final dataB = DateTime.tryParse(
+        b['janela_inicio_agendada']?.toString() ?? '',
+      )?.toLocal();
+
+      if (dataA != null && dataB != null) {
+        final comparacaoData = DateTime(
+          dataA.year,
+          dataA.month,
+          dataA.day,
+        ).compareTo(DateTime(dataB.year, dataB.month, dataB.day));
+
+        if (comparacaoData != 0) return comparacaoData;
+      }
+
+      final tecnicoA = a['tecnico_id']?.toString() ?? '';
+      final tecnicoB = b['tecnico_id']?.toString() ?? '';
+
+      final comparacaoTecnico = tecnicoA.compareTo(tecnicoB);
+
+      if (comparacaoTecnico != 0) return comparacaoTecnico;
+
+      final ordemA = (a['ordem_rota'] as num?)?.toInt() ?? 999999;
+      final ordemB = (b['ordem_rota'] as num?)?.toInt() ?? 999999;
+
+      if (ordemA != ordemB) {
+        return ordemA.compareTo(ordemB);
+      }
+
+      final horarioA = DateTime.tryParse(
+        a['janela_inicio_agendada']?.toString() ?? '',
+      );
+
+      final horarioB = DateTime.tryParse(
+        b['janela_inicio_agendada']?.toString() ?? '',
+      );
+
+      if (horarioA == null || horarioB == null) return 0;
+
+      return horarioA.compareTo(horarioB);
+    });
+
+    return resultadoFinal;
   }
 
   void _escutarMudancas() {
@@ -440,57 +713,43 @@ class _TelaAdminState extends State<TelaAdmin> {
     super.dispose();
   }
 
-
-  
-
   void _filtrarOrdensServico(String texto) {
-  final busca = texto.trim().toLowerCase();
+    final busca = texto.trim().toLowerCase();
 
-  if (busca.isEmpty) {
+    if (busca.isEmpty) {
+      setState(() {
+        _ordensServico = List<Map<String, dynamic>>.from(
+          _ordensServicoOriginal,
+        );
+      });
+      return;
+    }
+
     setState(() {
-      _ordensServico =
-          List<Map<String, dynamic>>.from(
-        _ordensServicoOriginal,
-      );
+      _ordensServico = _ordensServicoOriginal.where((os) {
+        final nomeSegurado = (os['nome_segurado'] ?? '')
+            .toString()
+            .toLowerCase();
+
+        final numeroOs = (os['numero_os'] ?? os['numero_assistencia'] ?? '')
+            .toString()
+            .toLowerCase();
+
+        final telefone = (os['telefone'] ?? '').toString().replaceAll(
+          RegExp(r'[^0-9]'),
+          '',
+        );
+
+        final buscaTelefone = busca.replaceAll(RegExp(r'[^0-9]'), '');
+
+        final encontrouNome = nomeSegurado.contains(busca);
+        final encontrouOs = numeroOs.contains(busca);
+
+        final encontrouTelefone =
+            buscaTelefone.isNotEmpty && telefone.contains(buscaTelefone);
+
+        return encontrouNome || encontrouOs || encontrouTelefone;
+      }).toList();
     });
-    return;
   }
-
-  setState(() {
-    _ordensServico =
-        _ordensServicoOriginal.where((os) {
-      final nomeSegurado =
-          (os['nome_segurado'] ?? '')
-              .toString()
-              .toLowerCase();
-
-      final numeroOs =
-          (os['numero_os'] ?? '')
-              .toString()
-              .toLowerCase();
-
-      final telefone =
-          (os['telefone'] ?? '')
-              .toString()
-              .replaceAll(RegExp(r'[^0-9]'), '');
-
-      final buscaTelefone =
-          busca.replaceAll(RegExp(r'[^0-9]'), '');
-
-      final encontrouNome =
-          nomeSegurado.contains(busca);
-
-      final encontrouOs =
-          numeroOs.contains(busca);
-
-      final encontrouTelefone =
-          buscaTelefone.isNotEmpty &&
-          telefone.contains(buscaTelefone);
-
-      return encontrouNome ||
-          encontrouOs ||
-          encontrouTelefone;
-    }).toList();
-  });
-}
 }

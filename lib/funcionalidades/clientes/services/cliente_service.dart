@@ -21,7 +21,9 @@ class ClienteService {
   // SINCRONIZAR CLIENTE
   // =========================================================
 
-  Future<void> sincronizarCliente(ClienteModel cliente) async {
-    await syncRule.sincronizar(cliente);
-  }
+  
+Future<ClienteModel> sincronizarCliente(ClienteModel cliente) async {
+  return syncRule.sincronizar(cliente);
+}
+
 }

@@ -3,6 +3,7 @@ import '../../../../compartilhado/tema_cores.dart';
 
 class CadastroEmpresaResumo extends StatelessWidget {
   final String planoSelecionado;
+  
 
   const CadastroEmpresaResumo({
     super.key,

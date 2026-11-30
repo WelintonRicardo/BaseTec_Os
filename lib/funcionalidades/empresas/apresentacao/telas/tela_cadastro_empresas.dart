@@ -33,30 +33,24 @@ class _TelaCadastroEmpresaBody extends StatefulWidget {
       _TelaCadastroEmpresaBodyState();
 }
 
-class _TelaCadastroEmpresaBodyState
-    extends State<_TelaCadastroEmpresaBody> {
-
+class _TelaCadastroEmpresaBodyState extends State<_TelaCadastroEmpresaBody> {
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   Future<void> _criarConta(CadastroEmpresaController controller) async {
     final ok = await controller.criarConta(_formKey);
 
     if (!mounted) return;
-
+    
     if (ok) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Empresa cadastrada com sucesso!'),
-        ),
+        const SnackBar(content: Text('Empresa cadastrada com sucesso!')),
       );
 
       Navigator.pop(context);
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(
-            controller.errorMessage ?? 'Erro ao criar empresa',
-          ),
+          content: Text(controller.errorMessage ?? 'Erro ao criar empresa'),
           backgroundColor: Colors.red,
         ),
       );
@@ -65,7 +59,6 @@ class _TelaCadastroEmpresaBodyState
 
   @override
   Widget build(BuildContext context) {
-
     final controller = context.watch<CadastroEmpresaController>();
 
     final isMobile = MediaQuery.of(context).size.width < 900;
@@ -87,9 +80,7 @@ class _TelaCadastroEmpresaBodyState
       ),
 
       body: Container(
-        decoration: const BoxDecoration(
-          gradient: AppCores.gradienteFundo,
-        ),
+        decoration: const BoxDecoration(gradient: AppCores.gradienteFundo),
 
         child: SafeArea(
           child: Center(
@@ -100,9 +91,7 @@ class _TelaCadastroEmpresaBodyState
               ),
 
               child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  maxWidth: 1200,
-                ),
+                constraints: const BoxConstraints(maxWidth: 1200),
 
                 child: Form(
                   key: _formKey,
@@ -110,36 +99,34 @@ class _TelaCadastroEmpresaBodyState
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-
                       /// HEADER
                       const CadastroEmpresaHeader(),
 
                       const SizedBox(height: 20),
 
                       /// DADOS EMPRESA
-                      const CadastroEmpresaDadosEmpresa(),
+                      CadastroEmpresaDadosEmpresa(controller: controller),
 
                       const SizedBox(height: 20),
 
                       /// ENDEREÇO
-                      const CadastroEmpresaEndereco(),
+                      CadastroEmpresaEndereco(controller: controller),
 
                       const SizedBox(height: 20),
 
                       /// RESPONSÁVEL
-                      const CadastroEmpresaResponsavel(),
+                      CadastroEmpresaResponsavel(controller: controller),
 
                       const SizedBox(height: 20),
 
                       /// PLANO
-                      const CadastroEmpresaPlano(),
+                      CadastroEmpresaPlano(controller: controller),
 
                       const SizedBox(height: 20),
 
                       /// RESUMO
                       CadastroEmpresaResumo(
-                        planoSelecionado:
-                            controller.planoSelecionado,
+                        planoSelecionado: controller.planoSelecionado,
                       ),
 
                       const SizedBox(height: 20),

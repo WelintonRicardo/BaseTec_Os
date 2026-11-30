@@ -1,20 +1,22 @@
-import 'dart:io';
+import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
 
 class CardFotos extends StatelessWidget {
-  final File? fotoInicio;
-  final File? fotoFim;
+  final Uint8List? fotoInicio;
+  final Uint8List? fotoFim;
 
   final String? fotoInicioUrl;
   final String? fotoFimUrl;
 
   final VoidCallback onCapturarFotoInicio;
-
   final VoidCallback onCapturarFotoFim;
+
+  final VoidCallback onSelecionarFotoInicio;
+  final VoidCallback onSelecionarFotoFim;
+  final bool exibirFotoInicial;
 
   const CardFotos({
     super.key,
@@ -24,41 +26,18 @@ class CardFotos extends StatelessWidget {
     required this.fotoFimUrl,
     required this.onCapturarFotoInicio,
     required this.onCapturarFotoFim,
+    required this.onSelecionarFotoInicio,
+    required this.onSelecionarFotoFim,
+    this.exibirFotoInicial = true,
   });
-
-  Widget _buildImagem(File foto) {
-    // =====================================
-    // WEB
-    // =====================================
-
-    if (kIsWeb) {
-      return Image.network(
-        foto.path,
-        height: 220,
-        width: double.infinity,
-        fit: BoxFit.cover,
-      );
-    }
-
-    // =====================================
-    // MOBILE
-    // =====================================
-
-    return Image.file(
-      foto,
-      height: 220,
-      width: double.infinity,
-      fit: BoxFit.cover,
-    );
-  }
 
   Widget _buildCardFoto({
     required String titulo,
-    required File? foto,
+    required Uint8List? foto,
     required String? fotoUrl,
-    required String textoBotao,
+    required VoidCallback onCapturar,
+    required VoidCallback onSelecionar,
     required Color corBotao,
-    required VoidCallback onPressed,
   }) {
     return Card(
       color: AppCores.cardEscuro,
@@ -76,16 +55,20 @@ class CardFotos extends StatelessWidget {
                 fontSize: 16,
               ),
             ),
-
             const SizedBox(height: 16),
 
-            // =====================================
-            // FOTO
-            // =====================================
             if (foto != null)
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: _buildImagem(foto),
+                child: Image.memory(
+                  foto,
+                  height: 220,
+                  width: double.infinity,
+                  fit: BoxFit.cover,
+                  errorBuilder: (_, __, ___) {
+                    return _imagemIndisponivel();
+                  },
+                ),
               )
             else if (fotoUrl != null && fotoUrl.isNotEmpty)
               ClipRRect(
@@ -103,17 +86,8 @@ class CardFotos extends StatelessWidget {
                       child: Center(child: CircularProgressIndicator()),
                     );
                   },
-                  errorBuilder: (context, error, stackTrace) {
-                    return const SizedBox(
-                      height: 220,
-                      child: Center(
-                        child: Icon(
-                          Icons.broken_image,
-                          color: Colors.red,
-                          size: 40,
-                        ),
-                      ),
-                    );
+                  errorBuilder: (_, __, ___) {
+                    return _imagemIndisponivel();
                   },
                 ),
               )
@@ -127,7 +101,7 @@ class CardFotos extends StatelessWidget {
                 ),
                 child: const Center(
                   child: Text(
-                    'Nenhuma foto capturada',
+                    'Nenhuma foto selecionada',
                     style: TextStyle(color: Colors.white54),
                   ),
                 ),
@@ -135,16 +109,35 @@ class CardFotos extends StatelessWidget {
 
             const SizedBox(height: 16),
 
-            ElevatedButton.icon(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: corBotao,
-                minimumSize: const Size(double.infinity, 48),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: corBotao,
+                  minimumSize: const Size(double.infinity, 48),
+                ),
+                onPressed: onCapturar,
+                icon: const Icon(Icons.camera_alt, color: AppCores.textoBranco),
+                label: const Text(
+                  'Tirar foto',
+                  style: TextStyle(color: AppCores.textoBranco),
+                ),
               ),
-              onPressed: onPressed,
-              icon: const Icon(Icons.camera_alt, color: AppCores.textoBranco),
-              label: Text(
-                textoBotao,
-                style: const TextStyle(color: AppCores.textoBranco),
+            ),
+
+            const SizedBox(height: 8),
+
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppCores.textoBranco,
+                  minimumSize: const Size(double.infinity, 48),
+                  side: const BorderSide(color: AppCores.textoBranco),
+                ),
+                onPressed: onSelecionar,
+                icon: const Icon(Icons.photo_library),
+                label: const Text('Escolher da galeria'),
               ),
             ),
           ],
@@ -153,28 +146,37 @@ class CardFotos extends StatelessWidget {
     );
   }
 
+  Widget _imagemIndisponivel() {
+    return const SizedBox(
+      height: 220,
+      child: Center(
+        child: Icon(Icons.broken_image, color: Colors.red, size: 40),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Column(
       children: [
-        _buildCardFoto(
-          titulo: 'Foto Inicial',
-          foto: fotoInicio,
-          fotoUrl: fotoInicioUrl,
-          textoBotao: 'Capturar Foto Inicial',
-          corBotao: AppCores.primaria,
-          onPressed: onCapturarFotoInicio,
-        ),
-
-        const SizedBox(height: 20),
-
+        if (exibirFotoInicial) ...[
+          _buildCardFoto(
+            titulo: 'Foto Inicial',
+            foto: fotoInicio,
+            fotoUrl: fotoInicioUrl,
+            corBotao: AppCores.primaria,
+            onCapturar: onCapturarFotoInicio,
+            onSelecionar: onSelecionarFotoInicio,
+          ),
+          const SizedBox(height: 20),
+        ],
         _buildCardFoto(
           titulo: 'Foto Final',
           foto: fotoFim,
           fotoUrl: fotoFimUrl,
-          textoBotao: 'Capturar Foto Final',
           corBotao: AppCores.concluido,
-          onPressed: onCapturarFotoFim,
+          onCapturar: onCapturarFotoFim,
+          onSelecionar: onSelecionarFotoFim,
         ),
       ],
     );

@@ -1,8 +1,15 @@
 import 'package:flutter/material.dart';
 import '../../../../compartilhado/tema_cores.dart';
+import '../../controle/cadastro_empresa_controller.dart';
 
 class CadastroEmpresaDadosEmpresa extends StatelessWidget {
-  const CadastroEmpresaDadosEmpresa({super.key});
+
+  final CadastroEmpresaController controller;
+
+  const CadastroEmpresaDadosEmpresa({
+    super.key,
+    required this.controller,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -44,30 +51,35 @@ class CadastroEmpresaDadosEmpresa extends StatelessWidget {
                 children: [
 
                   _CampoTexto(
+                    controller: controller.razaoSocialController,
                     label: "Razão Social",
                     hint: "Ex: Silva Refrigeração LTDA",
                     width: isMobile ? double.infinity : 500,
                   ),
 
                   _CampoTexto(
+                    controller: controller.nomeFantasiaController,
                     label: "Nome Fantasia",
                     hint: "Ex: Silva Refrigeração",
                     width: isMobile ? double.infinity : 300,
                   ),
 
                   _CampoTexto(
+                    controller: controller.cnpjController,
                     label: "CNPJ",
                     hint: "00.000.000/0000-00",
                     width: isMobile ? double.infinity : 300,
                   ),
 
                   _CampoTexto(
+                    controller: controller.telefoneController,
                     label: "Telefone",
                     hint: "(11) 99999-9999",
                     width: isMobile ? double.infinity : 300,
                   ),
 
                   _CampoTexto(
+                    controller: controller.whatsappController,
                     label: "WhatsApp",
                     hint: "(11) 99999-9999",
                     width: isMobile ? double.infinity : 300,
@@ -84,11 +96,13 @@ class CadastroEmpresaDadosEmpresa extends StatelessWidget {
 
 /// CAMPO PADRÃO PREMIUM
 class _CampoTexto extends StatelessWidget {
+  final TextEditingController controller;
   final String label;
   final String hint;
   final double width;
 
   const _CampoTexto({
+    required this.controller,
     required this.label,
     required this.hint,
     required this.width,
@@ -113,6 +127,7 @@ class _CampoTexto extends StatelessWidget {
           const SizedBox(height: 6),
 
           TextFormField(
+  controller: controller,
             style: const TextStyle(
               color: AppCores.textoPrincipal,
             ),

@@ -1,20 +1,21 @@
 import 'package:flutter/material.dart';
 import '../../../../compartilhado/tema_cores.dart';
+import '../../controle/cadastro_empresa_controller.dart';
 
 class CadastroEmpresaPlano extends StatefulWidget {
-  const CadastroEmpresaPlano({super.key});
+  final CadastroEmpresaController controller;
+
+  const CadastroEmpresaPlano({super.key, required this.controller});
 
   @override
   State<CadastroEmpresaPlano> createState() => _CadastroEmpresaPlanoState();
 }
 
 class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
-
   String planoSelecionado = "professional";
 
   @override
   Widget build(BuildContext context) {
-
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(24),
@@ -29,7 +30,6 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-
           /// TITULO
           const Text(
             "Escolha seu plano",
@@ -54,14 +54,12 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
 
           LayoutBuilder(
             builder: (context, constraints) {
-
               final isMobile = constraints.maxWidth < 900;
 
               return Wrap(
                 spacing: 16,
                 runSpacing: 16,
                 children: [
-
                   _PlanoCard(
                     titulo: "Starter",
                     descricao: "Para pequenas operações",
@@ -74,6 +72,7 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
                     ativo: planoSelecionado == "starter",
                     onTap: () {
                       setState(() => planoSelecionado = "starter");
+                      widget.controller.selecionarPlano("starter");
                     },
                     width: isMobile ? double.infinity : 280,
                   ),
@@ -92,6 +91,7 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
                     destaque: true,
                     onTap: () {
                       setState(() => planoSelecionado = "professional");
+                      widget.controller.selecionarPlano("professional");
                     },
                     width: isMobile ? double.infinity : 280,
                   ),
@@ -109,10 +109,10 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
                     ativo: planoSelecionado == "enterprise",
                     onTap: () {
                       setState(() => planoSelecionado = "enterprise");
+                      widget.controller.selecionarPlano("enterprise");
                     },
                     width: isMobile ? double.infinity : 280,
                   ),
-
                 ],
               );
             },
@@ -125,7 +125,6 @@ class _CadastroEmpresaPlanoState extends State<CadastroEmpresaPlano> {
 
 /// CARD DE PLANO
 class _PlanoCard extends StatelessWidget {
-
   final String titulo;
   final String descricao;
   final String preco;
@@ -148,7 +147,6 @@ class _PlanoCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -159,19 +157,14 @@ class _PlanoCard extends StatelessWidget {
           color: AppCores.superficie,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: ativo
-                ? AppCores.primaria
-                : AppCores.bordaEscura,
+            color: ativo ? AppCores.primaria : AppCores.bordaEscura,
             width: ativo ? 2 : 1,
           ),
-          boxShadow: ativo
-              ? AppCores.sombraCard
-              : [],
+          boxShadow: ativo ? AppCores.sombraCard : [],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-
             /// BADGE
             if (destaque)
               Container(
@@ -231,15 +224,12 @@ class _PlanoCard extends StatelessWidget {
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Row(
                   children: [
-
                     const Icon(
                       Icons.check,
                       size: 14,
                       color: AppCores.concluido,
                     ),
-
                     const SizedBox(width: 6),
-
                     Expanded(
                       child: Text(
                         b,

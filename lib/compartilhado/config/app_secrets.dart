@@ -1,4 +1,4 @@
 class AppSecrets {
   static const googleMapsApiKey =
-      'AIzaSyCcG07GHa_l9-dq6kWS8BThHcETW-eQAok';
+      'AIzaSyCjB7MQxyuNlHNCBe1J8wixhxJL2EK0mp4';
 }

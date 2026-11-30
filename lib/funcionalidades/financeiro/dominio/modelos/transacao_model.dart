@@ -1,3 +1,4 @@
+
 class Transacao {
   final String id;
   final String descricao;
@@ -5,6 +6,8 @@ class Transacao {
   final DateTime data;
   final bool isReceita;
   final String categoria;
+  final String? status;
+  final String? origem;
 
   Transacao({
     required this.id,
@@ -13,5 +16,7 @@ class Transacao {
     required this.data,
     required this.isReceita,
     required this.categoria,
+    this.status,
+    this.origem,
   });
 }

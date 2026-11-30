@@ -67,14 +67,22 @@ class ClienteRepository {
   // INSERIR CLIENTE
   // =========================================================
 
-  Future<void> inserir(ClienteModel cliente) async {
-    try {
-      await client.from('clientes').insert(cliente.toMap());
-    } catch (e) {
-      debugPrint('ERRO AO INSERIR CLIENTE: $e');
-      rethrow;
-    }
+  
+Future<ClienteModel> inserir(ClienteModel cliente) async {
+  try {
+    final response = await client
+        .from('clientes')
+        .insert(cliente.toMap())
+        .select()
+        .single();
+
+    return ClienteModel.fromMap(response);
+  } catch (e) {
+    debugPrint('ERRO AO INSERIR CLIENTE: $e');
+    rethrow;
   }
+}
+
 
   // =========================================================
   // ATUALIZAR CLIENTE

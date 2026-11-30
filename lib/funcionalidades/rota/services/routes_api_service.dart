@@ -15,12 +15,18 @@ class RouteInfo {
 }
 
 class RoutesApiService {
+  static const bool routesApiHabilitada = false;
+
   Future<RouteInfo?> calcularRota({
     required double origemLat,
     required double origemLng,
     required double destinoLat,
     required double destinoLng,
   }) async {
+    if (!routesApiHabilitada) {
+      print('Routes API desabilitada.');
+      return null;
+    }
     try {
       final response = await http.post(
         Uri.parse(

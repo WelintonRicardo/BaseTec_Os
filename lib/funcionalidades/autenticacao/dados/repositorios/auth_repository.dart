@@ -1,5 +1,9 @@
-import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 class AuthRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
@@ -10,12 +14,16 @@ class AuthRepository {
       password: password,
     );
 
-    await _atualizarLocalizacaoTecnicoAoLogar();
+    // A localização é atualizada em segundo plano.
+    // Ela não deve bloquear o redirecionamento após o login.
+    unawaited(_atualizarLocalizacaoTecnicoAoLogar());
 
     return response;
   }
 
-  Future<void> logout() async => await _supabase.auth.signOut();
+  Future<void> logout() async {
+    await _supabase.auth.signOut();
+  }
 
   Future<void> _atualizarLocalizacaoTecnicoAoLogar() async {
     try {
@@ -31,7 +39,9 @@ class AuthRepository {
 
       if (tecnico == null) return;
 
-      final servicoHabilitado = await Geolocator.isLocationServiceEnabled();
+      final servicoHabilitado =
+          await Geolocator.isLocationServiceEnabled();
+
       if (!servicoHabilitado) return;
 
       var permissao = await Geolocator.checkPermission();
@@ -45,7 +55,12 @@ class AuthRepository {
         return;
       }
 
-      final posicao = await Geolocator.getCurrentPosition();
+      final posicao = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 15),
+        ),
+      );
 
       await _supabase
           .from('tecnicos')
@@ -54,8 +69,9 @@ class AuthRepository {
             'longitude_residencia': posicao.longitude,
           })
           .eq('id', tecnico['id']);
-    } catch (_) {
-      return;
+    } catch (e, stackTrace) {
+      debugPrint('Erro ao atualizar localização no login: $e');
+      debugPrintStack(stackTrace: stackTrace);
     }
   }
 }

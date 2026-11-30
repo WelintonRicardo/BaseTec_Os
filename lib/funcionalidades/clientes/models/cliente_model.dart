@@ -21,6 +21,11 @@ class ClienteModel {
 
   final String? complemento;
 
+  // NOVO
+  final double? latitude;
+
+  final double? longitude;
+
   ClienteModel({
     this.id,
     required this.empresaId,
@@ -33,6 +38,8 @@ class ClienteModel {
     this.rua,
     this.numero,
     this.complemento,
+    this.latitude,
+    this.longitude,
   });
 
   factory ClienteModel.fromMap(Map<String, dynamic> map) {
@@ -48,6 +55,8 @@ class ClienteModel {
       rua: map['rua'],
       numero: map['numero'],
       complemento: map['complemento'],
+      latitude: (map['latitude_local'] as num?)?.toDouble(),
+      longitude: (map['longitude_local'] as num?)?.toDouble(),
     );
   }
 
@@ -63,6 +72,10 @@ class ClienteModel {
       'rua': rua,
       'numero': numero,
       'complemento': complemento,
+
+      // NOVO
+      'latitude_local': latitude,
+      'longitude_local': longitude,
     };
   }
 }

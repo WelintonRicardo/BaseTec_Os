@@ -1,33 +1,75 @@
+
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../arquitetura/supabase_client.dart';
-import 'error_handler.dart';
 
 class AuthService {
-  static final _client = SupabaseClientInstance.client;
+  static final SupabaseClient _client = Supabase.instance.client;
 
-  /// Retorna a role do usuário autenticado ou null.
+  /// Identifica o nível de acesso do usuário autenticado.
+  ///
+  /// Prioridade:
+  /// 1. Registro do técnico vinculado ao user_id.
+  /// 2. Perfil administrativo em perfis.acesso.
   static Future<String?> getUserRole() async {
-    try {
-      final user = _client.auth.currentUser;
-      if (user == null) return null;
+    final user = _client.auth.currentUser;
 
-      // 1) tenta metadata
-      final meta = user.userMetadata;
-      if (meta != null && meta['role'] != null) return meta['role'].toString();
-
-      // 2) fallback: consulta tabela perfis
-      final dynamic res = await _client.from('perfis').select('acesso').eq('id', user.id).maybeSingle();
-      // normalização simples
-      if (res == null) return null;
-      if (res is Map && res['role'] != null) return res['role'].toString();
-      try {
-        final data = res.data ?? res;
-        if (data is Map && data['role'] != null) return data['role'].toString();
-      } catch (_) {}
+    if (user == null) {
       return null;
-    } catch (e, st) {
-      ErrorHandler.logError('Erro ao obter role', e, st);
-      rethrow;
+    }
+
+    // =====================================================
+    // 1. VERIFICAR SE É TÉCNICO
+    // =====================================================
+
+    final tecnico = await _client
+        .from('tecnicos')
+        .select('id, acesso')
+        .eq('user_id', user.id)
+        .maybeSingle();
+
+    if (tecnico != null) {
+      final acesso = (tecnico['acesso'] ?? '')
+          .toString()
+          .trim()
+          .toUpperCase();
+
+      if (acesso == 'TECNICO') {
+        return 'tecnico';
+      }
+    }
+
+    // =====================================================
+    // 2. VERIFICAR PERFIL ADMINISTRATIVO
+    // =====================================================
+
+    final perfil = await _client
+        .from('perfis')
+        .select('acesso')
+        .eq('id', user.id)
+        .maybeSingle();
+
+    if (perfil == null) {
+      return null;
+    }
+
+    final acesso = (perfil['acesso'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase();
+
+    switch (acesso) {
+      case 'ADM':
+      case 'ADMIN':
+      case 'ADMINISTRADOR':
+        return 'admin';
+
+      case 'GESTOR':
+        return 'gestor';
+
+      case 'TECNICO':
+        return 'tecnico';
+
+      default:
+        return null;
     }
   }
 }

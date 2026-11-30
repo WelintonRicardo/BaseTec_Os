@@ -1,21 +1,6 @@
-// lib/funcionalidades/cadastro/controle/cadastro_os_controller.dart
-//
-// Controller responsável pelo cadastro de Ordem de Serviço.
-//
-// Funções:
-// - Gerenciar estado da tela
-// - Validar formulário
-// - Buscar técnicos no Supabase
-// - Buscar clientes da empresa
-// - Buscar endereço via CEP
-// - Salvar clientes automaticamente
-// - Montar modelo da OS
-// - Enviar OS
-// - Notificar UI automaticamente
-//
-// Estrutura preparada para crescimento SaaS multiempresa.
-
+import 'dart:async';
 import 'dart:convert';
+
 import '../../../compartilhado/config/app_secrets.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -23,11 +8,10 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../dominio/cadastro_os_model.dart';
 import '../regras/service_rules.dart';
-import '../../clientes/regras/cliente_sync_rule.dart';
 
 import '../../clientes/models/cliente_model.dart';
 import '../../clientes/services/cliente_service.dart';
-import '../../rota/services/geocoding_service.dart';
+import '../../rota/services/location_service.dart';
 
 class CadastroOsController extends ChangeNotifier {
   // =========================================================
@@ -233,9 +217,7 @@ class CadastroOsController extends ChangeNotifier {
 
     ServiceRules.applyOnTipoChange(
       tipo: value,
-
       nowProvider: () => DateTime.now(),
-
       onApply: (data, hInicio, hFim) {
         dataAgendamento = DateTime(data.year, data.month, data.day);
 
@@ -283,7 +265,7 @@ class CadastroOsController extends ChangeNotifier {
   }
 
   // =========================================================
-  // MONTAR DATETIME
+  // MONTAR DATETIME LOCAL
   // =========================================================
 
   DateTime? montarAgendamentoInicio() {
@@ -312,6 +294,18 @@ class CadastroOsController extends ChangeNotifier {
       horaFim!.hour,
       horaFim!.minute,
     );
+  }
+
+  // =========================================================
+  // CONVERTER DATA LOCAL PARA UTC ANTES DE SALVAR NO SUPABASE
+  // =========================================================
+
+  String? _converterParaUTC(DateTime? data) {
+    if (data == null) {
+      return null;
+    }
+
+    return data.toUtc().toIso8601String();
   }
 
   // =========================================================
@@ -375,41 +369,25 @@ class CadastroOsController extends ChangeNotifier {
   CadastroOsModel montarModelo() {
     return CadastroOsModel(
       os: osController.text,
-
       seguradora: seguradoraController.text,
-
       cliente: clienteController.text,
-
       servico: servicoController.text.isEmpty ? null : servicoController.text,
-
       tipoServico: tipoServico,
-
       cep: cepController.text,
-
       cidade: cidadeController.text,
-
       rua: ruaController.text,
-
       numero: numeroController.text,
-
       complemento: complementoController.text.isEmpty
           ? null
           : complementoController.text,
-
       agendamentoInicio: montarAgendamentoInicio(),
-
       agendamentoFim: montarAgendamentoFim(),
-
       tecnico: tecnicoSelecionado,
-
       informacoesAdicionais: infoAdicionaisController.text.isEmpty
           ? null
           : infoAdicionaisController.text,
-
       valorMaoObra: parseDecimal(valorMaoObraController.text),
-
       valorDeslocamentoKm: parseDecimal(valorDeslocamentoController.text),
-
       valorPecas: parseDecimal(valorPecasController.text),
     );
   }
@@ -419,6 +397,18 @@ class CadastroOsController extends ChangeNotifier {
   // =========================================================
 
   Future<bool> enviar(GlobalKey<FormState> formKey) async {
+    final inicioTeste = montarAgendamentoInicio();
+    final fimTeste = montarAgendamentoFim();
+
+    debugPrint('========== TESTE DE AGENDAMENTO ==========');
+    debugPrint('DATA SELECIONADA: $dataAgendamento');
+    debugPrint('HORA INÍCIO: $horaInicio');
+    debugPrint('INÍCIO MONTADO: $inicioTeste');
+    debugPrint('INÍCIO UTC: ${inicioTeste?.toUtc()}');
+    debugPrint('FIM MONTADO: $fimTeste');
+    debugPrint('FIM UTC: ${fimTeste?.toUtc()}');
+    debugPrint('TIMEZONE OFFSET: ${DateTime.now().timeZoneOffset}');
+    debugPrint('==========================================');
     if (!validarFormulario(formKey)) {
       return false;
     }
@@ -475,39 +465,31 @@ class CadastroOsController extends ChangeNotifier {
 
       final clienteService = ClienteService();
 
-      final geo = await GeocodingService(apiKey: AppSecrets.googleMapsApiKey)
-          .buscarCoordenadas(
-            rua: ruaController.text,
-            numero: numeroController.text,
-            cidade: cidadeController.text,
-            estado: estadoController.text,
-            cep: cepController.text,
-          );
-
-
       final cliente = ClienteModel(
         empresaId: empresaId,
+        nome: clienteController.text.trim(),
+        telefone: telefoneController.text.trim(),
+        cep: cepController.text.trim(),
+        estado: estadoController.text.trim(),
+        cidade: cidadeController.text.trim(),
+        bairro: bairroController.text.trim(),
+        rua: ruaController.text.trim(),
+        numero: numeroController.text.trim(),
+        complemento: complementoController.text.trim(),
 
-        nome: clienteController.text,
-
-        telefone: telefoneController.text,
-
-        cep: cepController.text,
-
-        estado: estadoController.text,
-
-        cidade: cidadeController.text,
-
-        bairro: bairroController.text,
-
-        rua: ruaController.text,
-
-        numero: numeroController.text,
-
-        complemento: complementoController.text,
+        // A regra de sincronização preserva coordenadas
+        // que já existam no cadastro do cliente.
+        latitude: null,
+        longitude: null,
       );
 
-      await clienteService.sincronizarCliente(cliente);
+      ClienteModel? clienteSalvo;
+
+      try {
+        clienteSalvo = await clienteService.sincronizarCliente(cliente);
+      } catch (e) {
+        debugPrint('Erro ao sincronizar cliente: $e');
+      }
 
       // =====================================================
       // DADOS DA OS
@@ -560,12 +542,14 @@ class CadastroOsController extends ChangeNotifier {
         'valor_pecas': parseDecimal(valorPecasController.text),
 
         // AGENDAMENTO
-        'janela_inicio_agendada': montarAgendamentoInicio()?.toIso8601String(),
+        // Converte o horário local de Brasília para UTC.
+        'janela_inicio_agendada': _converterParaUTC(montarAgendamentoInicio()),
 
-        'janela_fim_agendada': montarAgendamentoFim()?.toIso8601String(),
+        'janela_fim_agendada': _converterParaUTC(montarAgendamentoFim()),
 
-        'latitude_local': geo?.latitude,
-        'longitude_local': geo?.longitude,
+        'latitude_local': clienteSalvo?.latitude,
+
+        'longitude_local': clienteSalvo?.longitude,
 
         // STATUS
         'status': 'pendente',
@@ -587,7 +571,7 @@ class CadastroOsController extends ChangeNotifier {
       // GERAR ROTA AUTOMÁTICA
       // =====================================================
 
-      // usa a data do agendamento
+      // Usa a data local do agendamento.
       final dataRota = dataAgendamento == null
           ? DateTime.now()
           : DateTime(
@@ -596,7 +580,7 @@ class CadastroOsController extends ChangeNotifier {
               dataAgendamento!.day,
             );
 
-      // busca a última posição da rota
+      // Busca a última posição da rota.
       final ultimaRota = await supabase
           .from('rotas')
           .select('ordem_rota')
@@ -611,7 +595,7 @@ class CadastroOsController extends ChangeNotifier {
         proximaOrdem = (ultimaRota.first['ordem_rota'] ?? 0) + 1;
       }
 
-      // cria o registro da rota
+      // Cria o registro da rota.
       await supabase.from('rotas').insert({
         'tecnico_id': tecnicoId,
         'os_id': osId,
@@ -621,11 +605,34 @@ class CadastroOsController extends ChangeNotifier {
         'otimizada': false,
       });
 
-      // atualiza a OS com a posição da rota
+      // Atualiza a OS com a posição da rota.
       await supabase
           .from('ordens_servico')
           .update({'ordem_rota': proximaOrdem})
           .eq('id', osId);
+
+      // =====================================================
+      // GEOLOCALIZAÇÃO EM SEGUNDO PLANO
+      // =====================================================
+
+      final latitudeCliente = clienteSalvo?.latitude;
+      final longitudeCliente = clienteSalvo?.longitude;
+
+      if (latitudeCliente == null || longitudeCliente == null) {
+        // Captura os dados antes de limpar/fechar o formulário.
+        unawaited(
+          _completarGeolocalizacao(
+            osId: osId,
+            clienteId: clienteSalvo?.id,
+            rua: ruaController.text.trim(),
+            numero: numeroController.text.trim(),
+            bairro: bairroController.text.trim(),
+            cidade: cidadeController.text.trim(),
+            estado: estadoController.text.trim(),
+            cep: cepController.text.trim(),
+          ),
+        );
+      }
 
       isLoading = false;
 
@@ -640,6 +647,65 @@ class CadastroOsController extends ChangeNotifier {
       notifyListeners();
 
       return false;
+    }
+  }
+
+  // =========================================================
+  // COMPLETAR GEOLOCALIZAÇÃO EM SEGUNDO PLANO
+  // =========================================================
+  //
+  // A OS já foi salva. Esta etapa não bloqueia o cadastro:
+  // busca as coordenadas, atualiza o cliente e atualiza a OS.
+  //
+
+  Future<void> _completarGeolocalizacao({
+    required int osId,
+    String? clienteId,
+    required String rua,
+    required String numero,
+    required String bairro,
+    required String cidade,
+    required String estado,
+    required String cep,
+  }) async {
+    try {
+      final resultado =
+          await LocationService(
+            apiKey: AppSecrets.googleMapsApiKey,
+          ).obterCoordenadas(
+            rua: rua,
+            numero: numero,
+            bairro: bairro,
+            cidade: cidade,
+            estado: estado,
+            cep: cep,
+          );
+
+      if (resultado == null) {
+        debugPrint(
+          'GEOLOCALIZAÇÃO: Não foi possível localizar o endereço da OS $osId.',
+        );
+        return;
+      }
+
+      final coordenadas = {
+        'latitude_local': resultado.latitude,
+        'longitude_local': resultado.longitude,
+      };
+
+      // Atualiza o cadastro do cliente para reaproveitar as coordenadas
+      // nas próximas ordens de serviço.
+      if (clienteId != null && clienteId.isNotEmpty) {
+        await _client.from('clientes').update(coordenadas).eq('id', clienteId);
+      }
+
+      // Atualiza a OS que acabou de ser criada.
+      await _client.from('ordens_servico').update(coordenadas).eq('id', osId);
+
+      debugPrint('GEOLOCALIZAÇÃO: Coordenadas salvas na OS $osId.');
+    } catch (e, stackTrace) {
+      debugPrint('ERRO AO COMPLETAR GEOLOCALIZAÇÃO DA OS $osId: $e');
+      debugPrintStack(stackTrace: stackTrace);
     }
   }
 

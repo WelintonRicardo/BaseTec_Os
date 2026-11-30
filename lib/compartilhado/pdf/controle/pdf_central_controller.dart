@@ -35,9 +35,6 @@ class PdfCentralController extends ChangeNotifier {
   // =====================================================
 
   Future<void> inicializar() async {
-    debugPrint('====================================');
-    debugPrint('INICIALIZANDO PDF CENTRAL CONTROLLER');
-    debugPrint('====================================');
 
     await carregarConfiguracoes();
   }
