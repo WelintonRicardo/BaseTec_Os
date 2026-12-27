@@ -19,6 +19,10 @@ class EmpresaCadastroModel {
   final String senha;
   final String plano;
 
+  /// Contrato assinado no cadastro.
+  final String contratoVersao;
+  final String assinatura;
+
   const EmpresaCadastroModel({
     required this.razaoSocial,
     required this.nomeFantasia,
@@ -37,5 +41,7 @@ class EmpresaCadastroModel {
     required this.senha,
     required this.telefoneResponsavel,
     required this.plano,
+    this.contratoVersao = '',
+    this.assinatura = '',
   });
 }

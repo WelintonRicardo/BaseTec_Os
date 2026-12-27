@@ -43,3 +43,21 @@ app.*.map.json
 /android/app/debug
 /android/app/profile
 /android/app/release
+
+# Assinatura do APK e arquivos gerados (NUNCA versionar)
+/android/key.properties
+*.jks
+*.keystore
+/site/pub/download/*.apk
+
+# Senhas e arquivos temporários (NUNCA versionar)
+.env
+.env.*
+*.pem
+*firebase-adminsdk*.json
+.firebase/
+supabase/.temp/
+/android/.kotlin/
+node_modules/
+/decoracoes_projeto.txt
+/arvore_financeiro.txt

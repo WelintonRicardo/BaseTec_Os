@@ -1,4 +1,1 @@
-class AppSecrets {
-  static const googleMapsApiKey =
-      'AIzaSyCjB7MQxyuNlHNCBe1J8wixhxJL2EK0mp4';
-}
+// Arquivo sem uso (provedor Google removido). Pode ser apagado do projeto.

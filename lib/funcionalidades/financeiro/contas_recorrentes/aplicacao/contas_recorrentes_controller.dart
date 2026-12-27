@@ -161,6 +161,28 @@ class ContasRecorrentesController extends ChangeNotifier {
   }
 
   // ==========================================================
+  // ESTORNAR (DESFAZER) PAGAMENTO
+  // ==========================================================
+
+  Future<void> estornarPagamento(String movimentacaoId) async {
+    _erro = null;
+    _carregando = true;
+    notifyListeners();
+
+    try {
+      await _repository.estornarPagamento(movimentacaoId);
+
+      await carregarContas();
+    } catch (e) {
+      _erro = e.toString();
+      rethrow;
+    } finally {
+      _carregando = false;
+      notifyListeners();
+    }
+  }
+
+  // ==========================================================
   // EDITAR CONTA RECORRENTE
   // ==========================================================
 

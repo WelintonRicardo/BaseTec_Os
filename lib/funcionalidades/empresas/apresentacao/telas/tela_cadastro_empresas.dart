@@ -8,6 +8,7 @@ import '../widgets/cadastro_empresa_dados_empresa.dart';
 import '../widgets/cadastro_empresa_endereco.dart';
 import '../widgets/cadastro_empresa_responsavel.dart';
 import '../widgets/cadastro_empresa_plano.dart';
+import '../widgets/cadastro_empresa_contrato.dart';
 import '../widgets/cadastro_empresa_resumo.dart';
 import '../widgets/cadastro_empresa_actions.dart';
 
@@ -100,7 +101,7 @@ class _TelaCadastroEmpresaBodyState extends State<_TelaCadastroEmpresaBody> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       /// HEADER
-                      const CadastroEmpresaHeader(),
+                      CadastroEmpresaHeader(controller: controller),
 
                       const SizedBox(height: 20),
 
@@ -124,10 +125,13 @@ class _TelaCadastroEmpresaBodyState extends State<_TelaCadastroEmpresaBody> {
 
                       const SizedBox(height: 20),
 
+                      /// CONTRATO
+                      CadastroEmpresaContrato(controller: controller),
+
+                      const SizedBox(height: 20),
+
                       /// RESUMO
-                      CadastroEmpresaResumo(
-                        planoSelecionado: controller.planoSelecionado,
-                      ),
+                      CadastroEmpresaResumo(controller: controller),
 
                       const SizedBox(height: 20),
 

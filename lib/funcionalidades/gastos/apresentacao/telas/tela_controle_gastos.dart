@@ -1,12 +1,17 @@
-
 import 'package:flutter/material.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
 import '../../dados/repositorios/gastos_repository.dart';
 import '../../modelos/gasto_model.dart';
 
+enum _Periodo { tudo, hoje, seteDias, esteMes, mesPassado, personalizado }
+
 class TelaControleGastos extends StatefulWidget {
-  const TelaControleGastos({super.key});
+  /// Quando informada (atalho dentro da OS), o formulário de gasto abre
+  /// sozinho já vinculado a esta OS, sem precisar pesquisar o número.
+  final Map<String, dynamic>? ordemServicoInicial;
+
+  const TelaControleGastos({super.key, this.ordemServicoInicial});
 
   @override
   State<TelaControleGastos> createState() =>
@@ -14,43 +19,143 @@ class TelaControleGastos extends StatefulWidget {
 }
 
 class _TelaControleGastosState extends State<TelaControleGastos> {
+  static const Color _vermelho = Color(0xFFEF4444);
+
   final GastosRepository _repository = GastosRepository();
+  final TextEditingController _buscaController = TextEditingController();
 
   List<GastoModel> _gastos = [];
 
-  Map<String, double> _resumo = {
-    'total': 0,
-    'pendentes': 0,
-    'aprovados': 0,
-    'rejeitados': 0,
-  };
-
   bool _carregando = true;
+  bool _atualizando = false;
+
+  String _busca = '';
+  String _filtroStatus = 'todos';
+  _Periodo _periodo = _Periodo.tudo;
+  DateTimeRange? _intervaloPersonalizado;
 
   @override
   void initState() {
     super.initState();
     _carregarDados();
+
+    if (widget.ordemServicoInicial != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _abrirFormulario();
+      });
+    }
   }
 
+  @override
+  void dispose() {
+    _buscaController.dispose();
+    super.dispose();
+  }
+
+  // ---------------------------------------------------------------
+  // Período
+  // ---------------------------------------------------------------
+
+  ({DateTime? ini, DateTime? fim}) get _intervalo {
+    final agora = DateTime.now();
+    final hoje = DateTime(agora.year, agora.month, agora.day);
+
+    switch (_periodo) {
+      case _Periodo.tudo:
+        return (ini: null, fim: null);
+      case _Periodo.hoje:
+        return (ini: hoje, fim: hoje);
+      case _Periodo.seteDias:
+        return (ini: hoje.subtract(const Duration(days: 6)), fim: hoje);
+      case _Periodo.esteMes:
+        return (ini: DateTime(hoje.year, hoje.month, 1), fim: hoje);
+      case _Periodo.mesPassado:
+        return (
+          ini: DateTime(hoje.year, hoje.month - 1, 1),
+          fim: DateTime(hoje.year, hoje.month, 0),
+        );
+      case _Periodo.personalizado:
+        return (
+          ini: _intervaloPersonalizado?.start,
+          fim: _intervaloPersonalizado?.end,
+        );
+    }
+  }
+
+  String _rotuloPeriodo(_Periodo p) {
+    switch (p) {
+      case _Periodo.tudo:
+        return 'Todo o período';
+      case _Periodo.hoje:
+        return 'Hoje';
+      case _Periodo.seteDias:
+        return 'Últimos 7 dias';
+      case _Periodo.esteMes:
+        return 'Este mês';
+      case _Periodo.mesPassado:
+        return 'Mês passado';
+      case _Periodo.personalizado:
+        final r = _intervaloPersonalizado;
+        if (r == null) return 'Escolher datas…';
+        return '${_dataCurta(r.start)} a ${_dataCurta(r.end)}';
+    }
+  }
+
+  Future<void> _escolherPeriodo(_Periodo novo) async {
+    if (novo == _Periodo.personalizado) {
+      final agora = DateTime.now();
+
+      final escolhido = await showDateRangePicker(
+        context: context,
+        firstDate: DateTime(2020),
+        lastDate: DateTime(agora.year, agora.month, agora.day),
+        initialDateRange: _intervaloPersonalizado,
+        helpText: 'Escolha o período',
+        saveText: 'Aplicar',
+      );
+
+      if (escolhido == null || !mounted) return;
+
+      setState(() {
+        _intervaloPersonalizado = escolhido;
+        _periodo = _Periodo.personalizado;
+      });
+    } else {
+      setState(() => _periodo = novo);
+    }
+
+    _carregarDados();
+  }
+
+  // ---------------------------------------------------------------
+  // Dados
+  // ---------------------------------------------------------------
+
   Future<void> _carregarDados() async {
+    if (!_carregando) setState(() => _atualizando = true);
+
+    final i = _intervalo;
+
     try {
-      final resultados = await Future.wait([
-        _repository.listarGastos(),
-        _repository.buscarResumoGastos(),
-      ]);
+      final lista = await _repository.listarGastos(
+        dataInicial: i.ini,
+        dataFinal: i.fim,
+      );
 
       if (!mounted) return;
 
       setState(() {
-        _gastos = resultados[0] as List<GastoModel>;
-        _resumo = resultados[1] as Map<String, double>;
+        _gastos = lista;
         _carregando = false;
+        _atualizando = false;
       });
     } catch (e) {
       if (!mounted) return;
 
-      setState(() => _carregando = false);
+      setState(() {
+        _carregando = false;
+        _atualizando = false;
+      });
 
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -72,6 +177,7 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
       ),
       builder: (_) => _FormularioGasto(
         repository: _repository,
+        osInicial: widget.ordemServicoInicial,
       ),
     );
 
@@ -80,8 +186,82 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
     }
   }
 
+  double _soma(String status) => _gastos
+      .where((g) => g.status == status)
+      .fold<double>(0, (s, g) => s + g.valor);
+
+  double get _total => _gastos.fold<double>(0, (s, g) => s + g.valor);
+
+  String _semAcento(String t) {
+    const de = 'áàâãäéèêëíìîïóòôõöúùûüç';
+    const para = 'aaaaaeeeeiiiiooooouuuuc';
+
+    var r = t.toLowerCase();
+
+    for (var i = 0; i < de.length; i++) {
+      r = r.replaceAll(de[i], para[i]);
+    }
+
+    return r.trim();
+  }
+
+  List<GastoModel> get _filtrados {
+    final q = _semAcento(_busca);
+
+    return _gastos.where((g) {
+      if (_filtroStatus != 'todos' && g.status != _filtroStatus) {
+        return false;
+      }
+
+      if (q.isEmpty) return true;
+
+      final alvo = _semAcento(
+        '${g.categoria} ${g.descricao} ${g.ordemServicoId ?? ''} '
+        '${_dataCompleta(g.dataGasto)} ${_moeda(g.valor)}',
+      );
+
+      return alvo.contains(q);
+    }).toList();
+  }
+
+  // ---------------------------------------------------------------
+  // Formatação
+  // ---------------------------------------------------------------
+
+  String _dois(int n) => n.toString().padLeft(2, '0');
+
+  String _dataCompleta(DateTime d) =>
+      '${_dois(d.day)}/${_dois(d.month)}/${d.year}';
+
+  String _dataCurta(DateTime d) => '${_dois(d.day)}/${_dois(d.month)}';
+
+  String _moeda(double v) {
+    final partes = v.toStringAsFixed(2).split('.');
+
+    final inteiro = partes[0].replaceAllMapped(
+      RegExp(r'\B(?=(\d{3})+(?!\d))'),
+      (_) => '.',
+    );
+
+    return 'R\$ $inteiro,${partes[1]}';
+  }
+
+  String _percentual(double parte, double total) {
+    if (total <= 0) return '0%';
+
+    final p = parte / total * 100;
+
+    return '${p.toStringAsFixed(1).replaceAll('.', ',')}%';
+  }
+
+  // ---------------------------------------------------------------
+  // Tela
+  // ---------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
+    final estreita = MediaQuery.sizeOf(context).width < 420;
+
     return Scaffold(
       backgroundColor: AppCores.fundoEscuro,
       appBar: AppBar(
@@ -101,233 +281,750 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
             fontWeight: FontWeight.bold,
           ),
         ),
-      ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _abrirFormulario,
-        backgroundColor: Theme.of(context).colorScheme.primary,
-        foregroundColor: Colors.white,
-        icon: const Icon(Icons.add),
-        label: const Text('Novo gasto'),
+        actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: FilledButton.icon(
+              onPressed: _abrirFormulario,
+              icon: const Icon(Icons.add, size: 20),
+              label: Text(estreita ? 'Novo' : 'Novo gasto'),
+              style: FilledButton.styleFrom(
+                backgroundColor: AppCores.primaria,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                textStyle: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ),
+        ],
+        bottom: _atualizando
+            ? const PreferredSize(
+                preferredSize: Size.fromHeight(3),
+                child: LinearProgressIndicator(minHeight: 3),
+              )
+            : null,
       ),
       body: _carregando
-          ? const Center(
-              child: CircularProgressIndicator(),
-            )
+          ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _carregarDados,
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _construirResumo(),
-                  const SizedBox(height: 24),
-                  const Text(
-                    'Histórico de despesas',
-                    style: TextStyle(
-                      color: AppCores.textoBranco,
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  if (_gastos.isEmpty)
-                    _construirEstadoVazio()
-                  else
-                    ..._gastos.map(_construirItemGasto),
-                  const SizedBox(height: 90),
-                ],
+              child: LayoutBuilder(
+                builder: (context, c) {
+                  final larga = c.maxWidth >= 760;
+
+                  return ListView(
+                    padding: EdgeInsets.all(larga ? 20 : 12),
+                    children: [
+                      Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 1200),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _construirResumo(c.maxWidth),
+                              const SizedBox(height: 14),
+                              _construirDistribuicao(larga),
+                              const SizedBox(height: 22),
+                              _construirCabecalhoHistorico(larga),
+                              const SizedBox(height: 12),
+                              _construirHistorico(larga),
+                              const SizedBox(height: 40),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
     );
   }
 
-  Widget _construirResumo() {
-    return Container(
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
+  BoxDecoration get _moldura => BoxDecoration(
         color: AppCores.cardEscuro,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: AppCores.bordaEscura,
-        ),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppCores.bordaEscura),
+      );
+
+  Widget _construirResumo(double largura) {
+    final cartoes = [
+      _cartaoIndicador(
+        'Total registrado',
+        _total,
+        Icons.account_balance_wallet_outlined,
+        AppCores.primaria,
       ),
+      _cartaoIndicador(
+        'Pendentes',
+        _soma('pendente'),
+        Icons.schedule_rounded,
+        AppCores.pendente,
+      ),
+      _cartaoIndicador(
+        'Aprovados',
+        _soma('aprovado'),
+        Icons.check_circle_outline_rounded,
+        AppCores.concluido,
+      ),
+    ];
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: _moldura,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Resumo das despesas',
-            style: TextStyle(
-              color: AppCores.textoBranco,
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          const SizedBox(height: 18),
-          Text(
-            'R\$ ${(_resumo['total'] ?? 0).toStringAsFixed(2).replaceAll('.', ',')}',
-            style: const TextStyle(
-              color: AppCores.textoBranco,
-              fontSize: 30,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const Text(
-            'Total registrado',
-            style: TextStyle(
-              color: Colors.white54,
-              fontSize: 13,
-            ),
-          ),
-          const SizedBox(height: 22),
-          Row(
-            children: [
-              Expanded(
-                child: _indicadorResumo(
-                  'Pendentes',
-                  _resumo['pendentes'] ?? 0,
-                  Icons.pending_actions,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 2, 4, 12),
+            child: Wrap(
+              spacing: 10,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                const Text(
+                  'Resumo das despesas',
+                  style: TextStyle(
+                    color: AppCores.textoBranco,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _indicadorResumo(
-                  'Aprovados',
-                  _resumo['aprovados'] ?? 0,
-                  Icons.check_circle_outline,
+                Text(
+                  _rotuloPeriodo(_periodo),
+                  style: const TextStyle(
+                    color: AppCores.textoSecundario,
+                    fontSize: 13,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+          if (largura >= 640)
+            Row(
+              children: [
+                for (var i = 0; i < cartoes.length; i++) ...[
+                  if (i > 0) const SizedBox(width: 12),
+                  Expanded(child: cartoes[i]),
+                ],
+              ],
+            )
+          else
+            Column(
+              children: [
+                for (var i = 0; i < cartoes.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 10),
+                  cartoes[i],
+                ],
+              ],
+            ),
         ],
       ),
     );
   }
 
-  Widget _indicadorResumo(
+  Widget _cartaoIndicador(
     String titulo,
     double valor,
     IconData icone,
+    Color cor,
   ) {
     return Container(
-      padding: const EdgeInsets.all(12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
       decoration: BoxDecoration(
         color: AppCores.fundoEscuro,
-        borderRadius: BorderRadius.circular(14),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            icone,
-            color: Theme.of(context).colorScheme.primary,
-            size: 21,
-          ),
-          const SizedBox(height: 9),
-          Text(
-            'R\$ ${valor.toStringAsFixed(2).replaceAll('.', ',')}',
-            style: const TextStyle(
-              color: AppCores.textoBranco,
-              fontSize: 16,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          Text(
-            titulo,
-            style: const TextStyle(
-              color: Colors.white54,
-              fontSize: 12,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _construirItemGasto(GastoModel gasto) {
-    final data = gasto.dataGasto;
-
-    final dataFormatada =
-        '${data.day.toString().padLeft(2, '0')}/'
-        '${data.month.toString().padLeft(2, '0')}/'
-        '${data.year}';
-
-    IconData icone = Icons.receipt_long_outlined;
-
-    if (gasto.categoria == 'Combustível') {
-      icone = Icons.local_gas_station;
-    } else if (gasto.categoria == 'Almoço' ||
-        gasto.categoria == 'Jantar' ||
-        gasto.categoria == 'Café da manhã') {
-      icone = Icons.restaurant;
-    } else if (gasto.categoria == 'Peças' ||
-        gasto.categoria == 'Materiais') {
-      icone = Icons.build_outlined;
-    } else if (gasto.categoria == 'Pedágio') {
-      icone = Icons.toll;
-    } else if (gasto.categoria == 'Estacionamento') {
-      icone = Icons.local_parking;
-    }
-
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppCores.cardEscuro,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: AppCores.bordaEscura,
-        ),
+        border: Border.all(color: AppCores.bordaEscura),
       ),
       child: Row(
         children: [
           Container(
-            width: 46,
-            height: 46,
+            width: 52,
+            height: 52,
             decoration: BoxDecoration(
-              color: AppCores.fundoEscuro,
-              borderRadius: BorderRadius.circular(13),
+              color: cor.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(
-              icone,
-              color: Theme.of(context).colorScheme.primary,
-            ),
+            child: Icon(icone, color: cor, size: 28),
           ),
-          const SizedBox(width: 13),
+          const SizedBox(width: 12),
+          Container(width: 1, height: 44, color: AppCores.bordaEscura),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  gasto.categoria,
+                  titulo,
                   style: const TextStyle(
-                    color: AppCores.textoBranco,
-                    fontWeight: FontWeight.bold,
+                    color: AppCores.textoSecundario,
+                    fontSize: 13,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 2),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _moeda(valor),
+                    style: const TextStyle(
+                      color: AppCores.textoBranco,
+                      fontSize: 26,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirDistribuicao(bool larga) {
+    final total = _total;
+
+    final partes = <({String nome, double valor, Color cor})>[
+      (nome: 'Aprovados', valor: _soma('aprovado'), cor: AppCores.primaria),
+      (nome: 'Pendentes', valor: _soma('pendente'), cor: const Color(0xFFFBBF24)),
+      (nome: 'Rejeitados', valor: _soma('rejeitado'), cor: _vermelho),
+    ].where((p) => p.valor > 0).toList();
+
+    final barra = ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: SizedBox(
+        height: 32,
+        child: total <= 0
+            ? Container(color: AppCores.bordaEscura)
+            : Row(
+                children: [
+                  for (final p in partes)
+                    Expanded(
+                      flex: (p.valor * 100).round().clamp(1, 1 << 30).toInt(),
+                      child: Container(
+                        color: p.cor,
+                        alignment: Alignment.centerRight,
+                        padding: const EdgeInsets.only(right: 10),
+                        child: p.valor / total >= 0.08
+                            ? Text(
+                                _percentual(p.valor, total),
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: p.cor.computeLuminance() > 0.5
+                                      ? Colors.black87
+                                      : Colors.white,
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 13,
+                                ),
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+      ),
+    );
+
+    final legenda = Wrap(
+      spacing: 16,
+      runSpacing: 6,
+      children: [
+        if (total <= 0)
+          const Text(
+            'Sem despesas no período',
+            style: TextStyle(color: AppCores.textoSecundario, fontSize: 13),
+          ),
+        for (final p in partes)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 14,
+                height: 14,
+                decoration: BoxDecoration(
+                  color: p.cor,
+                  borderRadius: BorderRadius.circular(3),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '${p.nome}  ${_percentual(p.valor, total)}',
+                style: const TextStyle(
+                  color: AppCores.textoBranco,
+                  fontSize: 13,
+                ),
+              ),
+            ],
+          ),
+      ],
+    );
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: _moldura,
+      child: larga
+          ? Row(
+              children: [
+                const Text(
+                  'Distribuição por status',
+                  style: TextStyle(
+                    color: AppCores.textoBranco,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 20),
+                Expanded(child: barra),
+                const SizedBox(width: 20),
+                Container(width: 1, height: 36, color: AppCores.bordaEscura),
+                const SizedBox(width: 20),
+                legenda,
+              ],
+            )
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Distribuição por status',
+                  style: TextStyle(
+                    color: AppCores.textoBranco,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                barra,
+                const SizedBox(height: 12),
+                legenda,
+              ],
+            ),
+    );
+  }
+
+  // ---------------------------------------------------------------
+  // Filtros + histórico
+  // ---------------------------------------------------------------
+
+  Widget _construirCabecalhoHistorico(bool larga) {
+    final titulo = const Text(
+      'Histórico de despesas',
+      style: TextStyle(
+        color: AppCores.textoBranco,
+        fontSize: 22,
+        fontWeight: FontWeight.w800,
+      ),
+    );
+
+    final busca = _campoBusca();
+    final status = _filtroStatusDropdown();
+    final periodo = _filtroPeriodoDropdown();
+
+    if (larga) {
+      return Row(
+        children: [
+          Expanded(child: titulo),
+          SizedBox(width: 270, child: busca),
+          const SizedBox(width: 10),
+          SizedBox(width: 170, child: status),
+          const SizedBox(width: 10),
+          SizedBox(width: 200, child: periodo),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        titulo,
+        const SizedBox(height: 12),
+        busca,
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(child: status),
+            const SizedBox(width: 10),
+            Expanded(child: periodo),
+          ],
+        ),
+      ],
+    );
+  }
+
+  InputDecoration _decoracaoFiltro({String? dica, Widget? icone}) {
+    OutlineInputBorder borda(Color cor) => OutlineInputBorder(
+          borderRadius: BorderRadius.circular(12),
+          borderSide: BorderSide(color: cor),
+        );
+
+    return InputDecoration(
+      hintText: dica,
+      hintStyle: const TextStyle(color: AppCores.textoSecundario),
+      prefixIcon: icone,
+      filled: true,
+      fillColor: AppCores.cardEscuro,
+      isDense: true,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+      enabledBorder: borda(AppCores.bordaEscura),
+      focusedBorder: borda(AppCores.primaria),
+      border: borda(AppCores.bordaEscura),
+    );
+  }
+
+  Widget _campoBusca() {
+    return TextField(
+      controller: _buscaController,
+      style: const TextStyle(color: AppCores.textoBranco),
+      onChanged: (v) => setState(() => _busca = v),
+      decoration: _decoracaoFiltro(
+        dica: 'Buscar despesas',
+        icone: const Icon(Icons.search, color: AppCores.textoSecundario),
+      ).copyWith(
+        suffixIcon: _busca.isEmpty
+            ? null
+            : IconButton(
+                icon: const Icon(Icons.close, size: 18),
+                color: AppCores.textoSecundario,
+                onPressed: () {
+                  _buscaController.clear();
+                  setState(() => _busca = '');
+                },
+              ),
+      ),
+    );
+  }
+
+  Widget _filtroStatusDropdown() {
+    const itens = {
+      'todos': 'Todos os status',
+      'pendente': 'Pendentes',
+      'aprovado': 'Aprovados',
+      'rejeitado': 'Rejeitados',
+    };
+
+    return DropdownButtonFormField<String>(
+      initialValue: _filtroStatus,
+      isExpanded: true,
+      dropdownColor: AppCores.cardEscuro,
+      style: const TextStyle(color: AppCores.textoBranco, fontSize: 15),
+      iconEnabledColor: AppCores.textoBranco,
+      decoration: _decoracaoFiltro(),
+      items: [
+        for (final e in itens.entries)
+          DropdownMenuItem(
+            value: e.key,
+            child: Text(e.value, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (v) => setState(() => _filtroStatus = v ?? 'todos'),
+    );
+  }
+
+  Widget _filtroPeriodoDropdown() {
+    return DropdownButtonFormField<_Periodo>(
+      key: ValueKey('${_periodo.name}-${_intervaloPersonalizado?.start}'),
+      initialValue: _periodo,
+      isExpanded: true,
+      dropdownColor: AppCores.cardEscuro,
+      style: const TextStyle(color: AppCores.textoBranco, fontSize: 15),
+      iconEnabledColor: AppCores.textoBranco,
+      decoration: _decoracaoFiltro(
+        icone: const Icon(
+          Icons.calendar_month_outlined,
+          color: AppCores.textoSecundario,
+          size: 20,
+        ),
+      ),
+      selectedItemBuilder: (_) => [
+        for (final p in _Periodo.values)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _rotuloPeriodo(p),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      items: [
+        for (final p in _Periodo.values)
+          DropdownMenuItem(
+            value: p,
+            child: Text(
+              p == _Periodo.personalizado
+                  ? 'Escolher datas…'
+                  : _rotuloPeriodo(p),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+      ],
+      onChanged: (v) {
+        if (v != null) _escolherPeriodo(v);
+      },
+    );
+  }
+
+  Widget _construirHistorico(bool larga) {
+    final lista = _filtrados;
+
+    if (lista.isEmpty) {
+      final filtrando = _gastos.isNotEmpty ||
+          _periodo != _Periodo.tudo ||
+          _busca.isNotEmpty;
+
+      return _construirEstadoVazio(filtrando);
+    }
+
+    if (!larga) {
+      return Column(children: lista.map(_cartaoGasto).toList());
+    }
+
+    return Container(
+      decoration: _moldura,
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        children: [
+          _linhaTabela(
+            cabecalho: true,
+            categoria: const Text('Categoria', style: _estiloCabecalho),
+            descricao: const Text('Descrição', style: _estiloCabecalho),
+            data: const Text('Data', style: _estiloCabecalho),
+            valor: const Text(
+              'Valor',
+              textAlign: TextAlign.right,
+              style: _estiloCabecalho,
+            ),
+            status: const Text('Status', style: _estiloCabecalho),
+          ),
+          for (final g in lista)
+            _linhaTabela(
+              categoria: Row(
+                children: [
+                  _iconeCategoria(g.categoria, 42),
+                  const SizedBox(width: 12),
+                  Flexible(
+                    child: Text(
+                      g.categoria,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppCores.textoBranco,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              descricao: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    g.descricao,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppCores.textoBranco,
+                      fontSize: 15,
+                    ),
+                  ),
+                  if (g.ordemServicoId != null)
+                    Text(
+                      'OS vinculada: ${g.ordemServicoId}',
+                      style: const TextStyle(
+                        color: AppCores.primaria,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                ],
+              ),
+              data: Text(
+                _dataCompleta(g.dataGasto),
+                style: const TextStyle(
+                  color: AppCores.textoBranco,
+                  fontSize: 15,
+                ),
+              ),
+              valor: Text(
+                _moeda(g.valor),
+                textAlign: TextAlign.right,
+                style: const TextStyle(
+                  color: AppCores.textoBranco,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+              status: Align(
+                alignment: Alignment.centerLeft,
+                child: _chipStatus(g.status),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  static const TextStyle _estiloCabecalho = TextStyle(
+    color: AppCores.textoBranco,
+    fontSize: 15,
+    fontWeight: FontWeight.w700,
+  );
+
+  Widget _linhaTabela({
+    required Widget categoria,
+    required Widget descricao,
+    required Widget data,
+    required Widget valor,
+    required Widget status,
+    bool cabecalho = false,
+  }) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: 20,
+        vertical: cabecalho ? 16 : 12,
+      ),
+      decoration: BoxDecoration(
+        color: cabecalho ? AppCores.fundoEscuro.withValues(alpha: 0.35) : null,
+        border: cabecalho
+            ? null
+            : const Border(top: BorderSide(color: AppCores.bordaEscura)),
+      ),
+      child: Row(
+        children: [
+          Expanded(flex: 26, child: categoria),
+          const SizedBox(width: 12),
+          Expanded(flex: 38, child: descricao),
+          const SizedBox(width: 12),
+          Expanded(flex: 16, child: data),
+          const SizedBox(width: 12),
+          Expanded(flex: 16, child: valor),
+          const SizedBox(width: 20),
+          Expanded(flex: 17, child: status),
+        ],
+      ),
+    );
+  }
+
+  IconData _iconeDaCategoria(String categoria) {
+    if (categoria == 'Combustível') return Icons.local_gas_station;
+
+    if (categoria == 'Almoço' ||
+        categoria == 'Jantar' ||
+        categoria == 'Café da manhã') {
+      return Icons.restaurant;
+    }
+
+    if (categoria == 'Peças' || categoria == 'Materiais') {
+      return Icons.build_outlined;
+    }
+
+    if (categoria == 'Pedágio') return Icons.toll;
+    if (categoria == 'Estacionamento') return Icons.local_parking;
+
+    return Icons.receipt_long_outlined;
+  }
+
+  Widget _iconeCategoria(String categoria, double tamanho) {
+    return Container(
+      width: tamanho,
+      height: tamanho,
+      decoration: BoxDecoration(
+        color: AppCores.primaria.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppCores.bordaEscura),
+      ),
+      child: Icon(
+        _iconeDaCategoria(categoria),
+        color: AppCores.primaria,
+        size: tamanho * 0.52,
+      ),
+    );
+  }
+
+  Widget _chipStatus(String status) {
+    String texto = 'Pendente';
+    IconData icone = Icons.schedule_rounded;
+    Color cor = AppCores.pendente;
+
+    if (status == 'aprovado') {
+      texto = 'Aprovado';
+      icone = Icons.check_rounded;
+      cor = AppCores.concluido;
+    } else if (status == 'rejeitado') {
+      texto = 'Rejeitado';
+      icone = Icons.close_rounded;
+      cor = _vermelho;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+      decoration: BoxDecoration(
+        color: cor.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: cor.withValues(alpha: 0.55)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icone, size: 16, color: cor),
+          const SizedBox(width: 6),
+          Text(
+            texto,
+            style: TextStyle(
+              color: cor,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Versão para celular: um cartão por despesa.
+  Widget _cartaoGasto(GastoModel g) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: _moldura,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _iconeCategoria(g.categoria, 44),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Text(
-                  gasto.descricao,
+                  g.categoria,
+                  style: const TextStyle(
+                    color: AppCores.textoBranco,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  g.descricao,
                   maxLines: 4,
                   overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: Colors.white70,
-                    fontSize: 12,
-                  ),
+                  style: const TextStyle(color: Colors.white70, fontSize: 13),
                 ),
                 const SizedBox(height: 5),
                 Text(
-                  dataFormatada,
+                  _dataCompleta(g.dataGasto),
                   style: const TextStyle(
-                    color: Colors.white54,
-                    fontSize: 11,
+                    color: AppCores.textoSecundario,
+                    fontSize: 12,
                   ),
                 ),
-                if (gasto.ordemServicoId != null) ...[
-                  const SizedBox(height: 4),
+                if (g.ordemServicoId != null) ...[
+                  const SizedBox(height: 3),
                   Text(
-                    'OS vinculada: ${gasto.ordemServicoId}',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontSize: 11,
+                    'OS vinculada: ${g.ordemServicoId}',
+                    style: const TextStyle(
+                      color: AppCores.primaria,
+                      fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -340,15 +1037,15 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               Text(
-                'R\$ ${gasto.valor.toStringAsFixed(2).replaceAll('.', ',')}',
+                _moeda(g.valor),
                 style: const TextStyle(
                   color: AppCores.textoBranco,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 15,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              const SizedBox(height: 6),
-              _statusGasto(gasto.status),
+              const SizedBox(height: 8),
+              _chipStatus(g.status),
             ],
           ),
         ],
@@ -356,72 +1053,36 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
     );
   }
 
-  Widget _statusGasto(String status) {
-    String texto = 'Pendente';
-    IconData icone = Icons.schedule;
-
-    if (status == 'aprovado') {
-      texto = 'Aprovado';
-      icone = Icons.check_circle_outline;
-    } else if (status == 'rejeitado') {
-      texto = 'Rejeitado';
-      icone = Icons.cancel_outlined;
-    }
-
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Icon(
-          icone,
-          size: 13,
-          color: Colors.white70,
-        ),
-        const SizedBox(width: 4),
-        Text(
-          texto,
-          style: const TextStyle(
-            color: Colors.white70,
-            fontSize: 10,
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _construirEstadoVazio() {
+  Widget _construirEstadoVazio(bool filtrando) {
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(30),
-      decoration: BoxDecoration(
-        color: AppCores.cardEscuro,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(
-          color: AppCores.bordaEscura,
-        ),
-      ),
-      child: const Column(
+      decoration: _moldura,
+      child: Column(
         children: [
-          Icon(
+          const Icon(
             Icons.account_balance_wallet_outlined,
             size: 48,
             color: Colors.white54,
           ),
-          SizedBox(height: 14),
+          const SizedBox(height: 14),
           Text(
-            'Nenhum gasto registrado',
-            style: TextStyle(
+            filtrando
+                ? 'Nenhum gasto encontrado'
+                : 'Nenhum gasto registrado',
+            style: const TextStyle(
               color: AppCores.textoBranco,
               fontWeight: FontWeight.bold,
               fontSize: 16,
             ),
           ),
-          SizedBox(height: 7),
+          const SizedBox(height: 7),
           Text(
-            'Toque em Novo gasto para registrar sua primeira despesa.',
+            filtrando
+                ? 'Mude o período, o status ou a busca para ver outras despesas.'
+                : 'Toque em Novo gasto para registrar sua primeira despesa.',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              color: Colors.white54,
-              fontSize: 13,
-            ),
+            style: const TextStyle(color: Colors.white54, fontSize: 13),
           ),
         ],
       ),
@@ -431,9 +1092,11 @@ class _TelaControleGastosState extends State<TelaControleGastos> {
 
 class _FormularioGasto extends StatefulWidget {
   final GastosRepository repository;
+  final Map<String, dynamic>? osInicial;
 
   const _FormularioGasto({
     required this.repository,
+    this.osInicial,
   });
 
   @override
@@ -462,8 +1125,33 @@ class _FormularioGastoState extends State<_FormularioGasto> {
 
   bool _mostrarResultadosOS = false;
 
+  // OS recebida de fora (atalho dentro da OS): fica fixa no formulário.
+  bool get _osFixa => widget.osInicial != null;
+
   bool get _exibirReferencia =>
-      _categoria == 'Peças' || _categoria == 'Materiais';
+      _osFixa || _categoria == 'Peças' || _categoria == 'Materiais';
+
+  @override
+  void initState() {
+    super.initState();
+
+    final os = widget.osInicial;
+
+    if (os != null) {
+      _osSelecionada = os;
+      _categoria = 'Peças';
+
+      final numero = os['numero_os']?.toString() ??
+          os['numero_assistencia']?.toString() ??
+          os['id'].toString();
+
+      final segurado = os['nome_segurado']?.toString() ??
+          os['cliente']?.toString() ??
+          'Não informado';
+
+      _pesquisaOSController.text = '$numero - $segurado';
+    }
+  }
 
   @override
   void dispose() {
@@ -507,6 +1195,11 @@ class _FormularioGastoState extends State<_FormularioGasto> {
 
   void _alterarCategoria(String? valor) {
     if (valor == null) return;
+
+    if (_osFixa) {
+      setState(() => _categoria = valor);
+      return;
+    }
 
     setState(() {
       _categoria = valor;
@@ -654,6 +1347,7 @@ class _FormularioGastoState extends State<_FormularioGasto> {
 
       await widget.repository.registrarGasto(
         gasto: gasto,
+        exigirAtendimentoFinalizado: !_osFixa,
       );
 
       if (!mounted) return;
@@ -1022,16 +1716,44 @@ class _FormularioGastoState extends State<_FormularioGasto> {
               ),
               if (_exibirReferencia) ...[
                 const SizedBox(height: 16),
-                _label('Vincular à OS atendida'),
-                _construirCampoOS(),
-                const SizedBox(height: 8),
-                const Text(
-                  'Pesquise pelo número da OS ou pelo nome do segurado. Somente atendimentos finalizados por você aparecem nos resultados.',
-                  style: TextStyle(
-                    color: Colors.white54,
-                    fontSize: 12,
+                _label(_osFixa ? 'OS vinculada' : 'Vincular à OS atendida'),
+                if (_osFixa)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppCores.primaria.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: AppCores.primaria),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.assignment_turned_in_rounded,
+                            color: AppCores.primaria),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _pesquisaOSController.text,
+                            style: const TextStyle(
+                              color: AppCores.textoBranco,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  )
+                else ...[
+                  _construirCampoOS(),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Pesquise pelo número da OS ou pelo nome do segurado. Somente atendimentos finalizados por você aparecem nos resultados.',
+                    style: TextStyle(
+                      color: Colors.white54,
+                      fontSize: 12,
+                    ),
                   ),
-                ),
+                ],
               ],
               const SizedBox(height: 16),
               _label('Descrição'),
@@ -1106,7 +1828,15 @@ class _FormularioGastoState extends State<_FormularioGasto> {
               const SizedBox(height: 26),
               SizedBox(
                 height: 50,
-                child: ElevatedButton.icon(
+                child: FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: AppCores.primaria,
+                    foregroundColor: Colors.white,
+                    textStyle: const TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
                   onPressed: _salvando ? null : _salvar,
                   icon: _salvando
                       ? const SizedBox(
@@ -1149,13 +1879,26 @@ class _FormularioGastoState extends State<_FormularioGasto> {
   }) {
     return InputDecoration(
       hintText: hint,
-      prefixText: prefix,
+      // Fica sempre visível (o prefixText só aparece com o campo tocado).
       prefixIcon: prefixIcon != null
           ? Icon(
               prefixIcon,
               color: Colors.white54,
             )
-          : null,
+          : prefix != null
+              ? Padding(
+                  padding: const EdgeInsets.only(left: 14, right: 6),
+                  child: Text(
+                    prefix.trim(),
+                    style: const TextStyle(
+                      color: AppCores.textoBranco,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                )
+              : null,
+      prefixIconConstraints:
+          prefix != null ? const BoxConstraints(minWidth: 0) : null,
       hintStyle: const TextStyle(
         color: Colors.white38,
       ),

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://www.basetecos.com.br/sitemap.xml

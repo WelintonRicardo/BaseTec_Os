@@ -177,6 +177,7 @@ class GastosRepository {
   Future<void> _validarOrdemServico({
     required int ordemServicoId,
     required Map<String, dynamic> tecnico,
+    bool exigirAtendimentoFinalizado = true,
   }) async {
     final ordem = await _supabase
         .from('ordens_servico')
@@ -191,6 +192,9 @@ class GastosRepository {
         'A OS selecionada não pertence ao técnico logado.',
       );
     }
+
+    // Gasto registrado direto da OS em andamento não exige finalização.
+    if (!exigirAtendimentoFinalizado) return;
 
     // Confirma que existe uma execução finalizada
     // dessa OS pelo técnico autenticado.
@@ -215,6 +219,7 @@ class GastosRepository {
 
   Future<GastoModel> registrarGasto({
     required GastoModel gasto,
+    bool exigirAtendimentoFinalizado = true,
   }) async {
     try {
       final tecnico = await _buscarTecnicoLogado();
@@ -233,6 +238,7 @@ class GastosRepository {
         await _validarOrdemServico(
           ordemServicoId: gasto.ordemServicoId!,
           tecnico: tecnico,
+          exigirAtendimentoFinalizado: exigirAtendimentoFinalizado,
         );
       }
 

@@ -162,10 +162,15 @@ class ProximasContas extends StatelessWidget {
                         ),
 
                         child: Text(
-                          'Vencimento: ${conta['data']}',
+                          conta['atrasada'] == true
+                              ? 'Vencida em ${conta['data']}'
+                                  '${((conta['encargos'] as num?) ?? 0) > 0.005 ? ' • com multa e juros' : ''}'
+                              : 'Vencimento: ${conta['data']}',
 
-                          style: const TextStyle(
-                            color: AppCores.textoCinza,
+                          style: TextStyle(
+                            color: conta['atrasada'] == true
+                                ? AppCores.despesa
+                                : AppCores.textoCinza,
                             fontSize: 12,
                           ),
                         ),

@@ -41,7 +41,7 @@ class TecnicoSection extends StatelessWidget {
               .toList(),
           onChanged: (v) {
             controller.tecnicoSelecionado = v;
-            controller.notifyListeners();
+            controller.atualizar();
           },
           validator: (v) =>
               v == null ? 'Selecione um técnico' : null,

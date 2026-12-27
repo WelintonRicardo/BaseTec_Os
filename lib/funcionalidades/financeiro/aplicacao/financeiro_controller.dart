@@ -186,6 +186,47 @@ class FinanceiroController extends ChangeNotifier {
     return dados;
   }
 
+  /// Nome da fatia dos gastos de técnicos ainda não aprovados.
+  static const String categoriaPendente = 'Aguardando aprovação';
+
+  /// Ajusta o nome da categoria: sem espaços sobrando e com a primeira
+  /// letra maiúscula ("gasolina " e "Gasolina" viram a mesma coisa).
+  static String _nomeCategoria(String? bruto) {
+    final t = (bruto ?? '').trim().replaceAll(RegExp(r'\s+'), ' ');
+
+    if (t.isEmpty) return 'Sem categoria';
+
+    return t[0].toUpperCase() + t.substring(1);
+  }
+
+  /// Despesas do mês por categoria, para o gráfico "Visão Geral de Gastos".
+  ///
+  /// Sempre inclui as despesas efetivas (lançamentos e gastos aprovados).
+  /// Com [incluirPendentes], os gastos de técnicos que aguardam aprovação
+  /// entram numa fatia separada ([categoriaPendente]).
+  Map<String, double> gastosParaGrafico({bool incluirPendentes = false}) {
+    final porChave = <String, double>{};
+    final nomes = <String, String>{};
+
+    for (final t in _transacoesDoMes.where(_despesaAprovada)) {
+      final nome = _nomeCategoria(t.categoria);
+      final chave = nome.toLowerCase();
+
+      nomes.putIfAbsent(chave, () => nome);
+      porChave[chave] = (porChave[chave] ?? 0) + t.valor;
+    }
+
+    final resultado = <String, double>{
+      for (final e in porChave.entries) nomes[e.key]!: e.value,
+    };
+
+    if (incluirPendentes && totalGastosPendentes > 0) {
+      resultado[categoriaPendente] = totalGastosPendentes;
+    }
+
+    return resultado;
+  }
+
   double get percentualLucro {
     if (totalReceitas == 0) return 0;
 

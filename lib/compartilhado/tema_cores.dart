@@ -126,6 +126,22 @@ class AppCores {
   );
 
   // =========================================================
+  // CALENDÁRIO (dias e feriados)
+  // =========================================================
+
+  static const Color calendarioDiaSemana = Color(0xFFF8FAFC);
+
+  static const Color calendarioSabado = Color(0xFFFB923C);
+
+  static const Color calendarioDomingo = Color(0xFFF87171);
+
+  static const Color calendarioFeriadoNacional = Color(0xFFFACC15);
+
+  static const Color calendarioFeriadoEstadual = Color(0xFFA78BFA);
+
+  static const Color calendarioFeriadoMunicipal = Color(0xFF2DD4BF);
+
+  // =========================================================
   // SHADOWS
   // =========================================================
 

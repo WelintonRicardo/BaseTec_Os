@@ -1,30 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../../compartilhado/calendario/cores_calendario.dart';
+import '../../../../compartilhado/calendario/feriados_service.dart';
+import '../../../../compartilhado/calendario/legenda_calendario.dart';
 import '../../../../compartilhado/tema_cores.dart';
 
 /// ======================================================
-/// CARD DE AGENDA DO TÉCNICO
+/// AGENDA DO TÉCNICO (feita para celular)
 /// ======================================================
 ///
-/// Responsável por:
-/// - Mostrar calendário horizontal
-/// - Navegação entre dias
-/// - Buscar quantidade de OS por dia
-/// - Permitir seleção de data
-///
-/// Integração:
-/// - Supabase
-/// - ordens_servico
-/// - tecnico_id
-/// ======================================================
+/// - Semana inteira (dom a sáb) numa única linha.
+/// - Deslize para os lados para trocar de semana.
+/// - Toque no mês para abrir o calendário completo.
+/// - Cada dia mostra a cor do tipo (sábado, domingo, feriados)
+///   e quantas OS o técnico tem nele.
 
 class TecnicoAgendaCard extends StatefulWidget {
   final DateTime selectedDate;
 
   final Function(DateTime) onDateSelected;
 
-  /// Data em que técnico foi cadastrado
+  /// Mantido por compatibilidade com a tela atual.
   final DateTime dataCadastro;
 
   const TecnicoAgendaCard({
@@ -39,356 +36,553 @@ class TecnicoAgendaCard extends StatefulWidget {
 }
 
 class _TecnicoAgendaCardState extends State<TecnicoAgendaCard> {
-  /// Cliente Supabase
-  final SupabaseClient supabase = Supabase.instance.client;
+  final SupabaseClient _supabase = Supabase.instance.client;
+  final FeriadosService _feriados = FeriadosService.instancia;
 
-  /// Data inicial mostrada
-  late DateTime _startDate;
+  static const List<String> _diasCurtos = [
+    'DOM',
+    'SEG',
+    'TER',
+    'QUA',
+    'QUI',
+    'SEX',
+    'SÁB',
+  ];
 
-  /// Quantidade de OS por dia
+  static const List<String> _diasLongos = [
+    'Domingo',
+    'Segunda-feira',
+    'Terça-feira',
+    'Quarta-feira',
+    'Quinta-feira',
+    'Sexta-feira',
+    'Sábado',
+  ];
+
+  static const List<String> _meses = [
+    'janeiro',
+    'fevereiro',
+    'março',
+    'abril',
+    'maio',
+    'junho',
+    'julho',
+    'agosto',
+    'setembro',
+    'outubro',
+    'novembro',
+    'dezembro',
+  ];
+
+  /// Domingo da semana exibida.
+  late DateTime _semana;
+
+  /// Quantidade de OS por dia (chave yyyy-m-d).
   final Map<String, int> _quantidadeOS = {};
-  static const int diasHistorico = 365;
 
-  /// Loading
+  String? _tecnicoId;
+  int _consulta = 0;
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
 
-    _startDate = DateTime(
-      widget.selectedDate.year,
-      widget.selectedDate.month,
-      widget.selectedDate.day,
-    );
+    _semana = _domingoDe(widget.selectedDate);
 
-    carregarQuantidadeOS();
+    _feriados.addListener(_atualizarFeriados);
+    _feriados.carregar();
+
+    _carregarQuantidadeOS();
   }
 
-  /// ======================================================
-  /// BUSCA QUANTIDADE DE OS DOS PRÓXIMOS 5 DIAS
-  /// ======================================================
-  Future<void> carregarQuantidadeOS() async {
-    try {
-      setState(() {
-        _loading = true;
-      });
+  @override
+  void didUpdateWidget(covariant TecnicoAgendaCard antigo) {
+    super.didUpdateWidget(antigo);
 
-      final user = supabase.auth.currentUser;
+    // Se a data mudou por fora, mostra a semana dela.
+    if (!_mesmoDia(antigo.selectedDate, widget.selectedDate)) {
+      final nova = _domingoDe(widget.selectedDate);
 
-      if (user == null) return;
-
-      /// Busca técnico logado
-      final tecnico = await supabase
-          .from('tecnicos')
-          .select('id')
-          .eq('user_id', user.id)
-          .maybeSingle();
-
-      if (tecnico == null) return;
-
-      final tecnicoId = tecnico['id'];
-
-      final Map<String, int> temp = {};
-
-      /// Percorre os 5 dias
-      for (int i = 0; i < 5; i++) {
-        final dia = _startDate.add(Duration(days: i));
-
-        final inicioDia = DateTime(dia.year, dia.month, dia.day);
-
-        final fimDia = inicioDia.add(const Duration(days: 1));
-
-        /// Busca OS do dia
-        final response = await supabase
-            .from('ordens_servico')
-            .select('id')
-            .eq('tecnico_id', tecnicoId)
-            .gte('janela_inicio_agendada', inicioDia.toIso8601String())
-            .lt('janela_inicio_agendada', fimDia.toIso8601String());
-
-        final chave = '${dia.day}-${dia.month}-${dia.year}';
-
-        temp[chave] = response.length;
+      if (!_mesmoDia(nova, _semana)) {
+        setState(() => _semana = nova);
+        _carregarQuantidadeOS();
       }
-
-      if (!mounted) return;
-
-      setState(() {
-        _quantidadeOS.clear();
-
-        _quantidadeOS.addAll(temp);
-
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-
-      setState(() {
-        _loading = false;
-      });
-    }
-  }
-
-  /// ======================================================
-  /// AVANÇAR 5 DIAS
-  /// ======================================================
-  void _nextDays() {
-    setState(() {
-      _startDate = _startDate.add(const Duration(days: 5));
-    });
-
-    carregarQuantidadeOS();
-  }
-
-  /// ======================================================
-  /// VOLTAR 5 DIAS
-  /// ======================================================
-  void _previousDays() {
-    setState(() {
-      _startDate = _startDate.subtract(const Duration(days: 5));
-    });
-
-    carregarQuantidadeOS();
-  }
-
-  /// ======================================================
-  /// SELECIONAR DATA
-  /// ======================================================
-  Future<void> _selectDate() async {
-    final picked = await showDatePicker(
-      context: context,
-
-      initialDate: widget.selectedDate,
-
-      firstDate: DateTime.now().subtract(const Duration(days: diasHistorico)),
-
-      lastDate: DateTime.now().add(const Duration(days: 365)),
-    );
-
-    if (picked != null) {
-      setState(() {
-        _startDate = picked;
-      });
-
-      widget.onDateSelected(picked);
-
-      carregarQuantidadeOS();
     }
   }
 
   @override
+  void dispose() {
+    _feriados.removeListener(_atualizarFeriados);
+    super.dispose();
+  }
+
+  void _atualizarFeriados() {
+    if (mounted) setState(() {});
+  }
+
+  // ====================================================
+  // DATAS
+  // ====================================================
+
+  DateTime _soData(DateTime d) => DateTime(d.year, d.month, d.day);
+
+  DateTime _domingoDe(DateTime d) {
+    final dia = _soData(d);
+
+    // weekday: segunda = 1 ... domingo = 7.
+    return dia.subtract(Duration(days: dia.weekday % 7));
+  }
+
+  bool _mesmoDia(DateTime a, DateTime b) =>
+      a.year == b.year && a.month == b.month && a.day == b.day;
+
+  String _chave(DateTime d) => '${d.year}-${d.month}-${d.day}';
+
+  // ====================================================
+  // QUANTIDADE DE OS DA SEMANA (uma única consulta)
+  // ====================================================
+
+  Future<void> _carregarQuantidadeOS() async {
+    final consulta = ++_consulta;
+
+    if (mounted) setState(() => _loading = true);
+
+    try {
+      if (_tecnicoId == null) {
+        final user = _supabase.auth.currentUser;
+
+        if (user == null) return;
+
+        final tecnico = await _supabase
+            .from('tecnicos')
+            .select('id')
+            .eq('user_id', user.id)
+            .maybeSingle();
+
+        if (tecnico == null) return;
+
+        _tecnicoId = tecnico['id'].toString();
+      }
+
+      final inicio = _semana;
+      final fim = _semana.add(const Duration(days: 7));
+
+      final resposta = await _supabase
+          .from('ordens_servico')
+          .select('janela_inicio_agendada')
+          .eq('tecnico_id', _tecnicoId!)
+          .eq('deletado', false)
+          .gte('janela_inicio_agendada', inicio.toUtc().toIso8601String())
+          .lt('janela_inicio_agendada', fim.toUtc().toIso8601String());
+
+      final contagem = <String, int>{};
+
+      for (final item in resposta) {
+        final data = DateTime.tryParse(
+          item['janela_inicio_agendada']?.toString() ?? '',
+        );
+
+        if (data == null) continue;
+
+        final chave = _chave(data.toLocal());
+
+        contagem[chave] = (contagem[chave] ?? 0) + 1;
+      }
+
+      // Ignora respostas de consultas antigas.
+      if (!mounted || consulta != _consulta) return;
+
+      setState(() {
+        _quantidadeOS
+          ..clear()
+          ..addAll(contagem);
+      });
+    } catch (e) {
+      debugPrint('ERRO AO CARREGAR AGENDA: $e');
+    } finally {
+      if (mounted && consulta == _consulta) {
+        setState(() => _loading = false);
+      }
+    }
+  }
+
+  // ====================================================
+  // NAVEGAÇÃO
+  // ====================================================
+
+  void _mudarSemana(int delta) {
+    setState(() {
+      _semana = _semana.add(Duration(days: 7 * delta));
+    });
+
+    _carregarQuantidadeOS();
+  }
+
+  void _irParaHoje() {
+    final hoje = _soData(DateTime.now());
+
+    setState(() => _semana = _domingoDe(hoje));
+
+    widget.onDateSelected(hoje);
+
+    _carregarQuantidadeOS();
+  }
+
+  Future<void> _abrirCalendario() async {
+    final escolhida = await showDatePicker(
+      context: context,
+      initialDate: widget.selectedDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime(2035),
+      locale: const Locale('pt', 'BR'),
+    );
+
+    if (escolhida == null) return;
+
+    setState(() => _semana = _domingoDe(escolhida));
+
+    widget.onDateSelected(escolhida);
+
+    _carregarQuantidadeOS();
+  }
+
+  void _aoDeslizar(DragEndDetails detalhes) {
+    final velocidade = detalhes.primaryVelocity ?? 0;
+
+    if (velocidade < -250) _mudarSemana(1);
+    if (velocidade > 250) _mudarSemana(-1);
+  }
+
+  // ====================================================
+  // BUILD
+  // ====================================================
+
+  @override
   Widget build(BuildContext context) {
-    final days = List.generate(5, (i) => _startDate.add(Duration(days: i)));
-    String _nomeDiaSemana(DateTime data) {
-      const dias = ['SEG', 'TER', 'QUA', 'QUI', 'SEX', 'SÁB', 'DOM'];
+    final dias = List.generate(7, (i) => _semana.add(Duration(days: i)));
 
-      return dias[data.weekday - 1];
-    }
+    // Quinta-feira representa o mês da semana exibida.
+    final referencia = dias[4];
 
-    String _nomeMes(DateTime data) {
-      const meses = [
-        'JAN',
-        'FEV',
-        'MAR',
-        'ABR',
-        'MAI',
-        'JUN',
-        'JUL',
-        'AGO',
-        'SET',
-        'OUT',
-        'NOV',
-        'DEZ',
-      ];
-
-      return meses[data.month - 1];
-    }
+    final hoje = _soData(DateTime.now());
+    final naSemanaAtual = _mesmoDia(_semana, _domingoDe(hoje));
+    final mostrarHoje =
+        !naSemanaAtual || !_mesmoDia(widget.selectedDate, hoje);
 
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
       decoration: BoxDecoration(
-        color: AppCores.cardEscuro,
-
-        borderRadius: BorderRadius.circular(18),
-
+        gradient: AppCores.gradienteCard,
+        borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppCores.bordaEscura),
       ),
-
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
-
         children: [
-          /// ==========================================
-          /// HEADER
-          /// ==========================================
+          // ---------------- Cabeçalho ----------------
           Row(
             children: [
-              const Text(
-                "Agenda",
-
-                style: TextStyle(
-                  color: AppCores.textoBranco,
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(10),
+                  onTap: _abrirCalendario,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 6,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.calendar_month_rounded,
+                          color: AppCores.primaria,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            '${_primeiraMaiuscula(_meses[referencia.month - 1])}'
+                            ' ${referencia.year}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: AppCores.textoBranco,
+                              fontSize: 17,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 2),
+                        const Icon(
+                          Icons.keyboard_arrow_down_rounded,
+                          color: AppCores.textoSecundario,
+                          size: 20,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
 
-              const Spacer(),
-
-              IconButton(
-                icon: const Icon(
-                  Icons.arrow_back_ios,
-                  color: AppCores.textoBranco,
-                  size: 18,
+              if (mostrarHoje)
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: TextButton(
+                    onPressed: _irParaHoje,
+                    style: TextButton.styleFrom(
+                      backgroundColor: AppCores.primaria.withOpacity(0.14),
+                      foregroundColor: AppCores.primaria,
+                      minimumSize: const Size(0, 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                    ),
+                    child: const Text(
+                      'Hoje',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
                 ),
 
-                onPressed: _previousDays,
-              ),
-
-              IconButton(
-                icon: const Icon(
-                  Icons.calendar_today,
-                  color: AppCores.primaria,
-                  size: 20,
-                ),
-
-                onPressed: _selectDate,
-              ),
-
-              IconButton(
-                icon: const Icon(
-                  Icons.arrow_forward_ios,
-                  color: AppCores.textoBranco,
-                  size: 18,
-                ),
-
-                onPressed: _nextDays,
-              ),
+              _botaoSeta(Icons.chevron_left_rounded, () => _mudarSemana(-1)),
+              _botaoSeta(Icons.chevron_right_rounded, () => _mudarSemana(1)),
             ],
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 8),
 
-          /// ==========================================
-          /// LOADING
-          /// ==========================================
-          if (_loading)
-            const Center(child: CircularProgressIndicator())
-          else
-            SizedBox(
-              height: 120,
+          // ---------------- Semana (deslizar para trocar) ----------------
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragEnd: _aoDeslizar,
+            child: Row(
+              children: [
+                for (final dia in dias) Expanded(child: _celula(dia, hoje)),
+              ],
+            ),
+          ),
 
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
+          const SizedBox(height: 12),
 
-                itemCount: days.length,
+          _resumoDoDia(),
 
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
+          const SizedBox(height: 10),
 
-                itemBuilder: (context, index) {
-                  final day = days[index];
+          const LegendaCalendario(compacta: true),
+        ],
+      ),
+    );
+  }
 
-                  final isSelected =
-                      day.day == widget.selectedDate.day &&
-                      day.month == widget.selectedDate.month &&
-                      day.year == widget.selectedDate.year;
+  String _primeiraMaiuscula(String s) =>
+      s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
-                  final chave = '${day.day}-${day.month}-${day.year}';
+  Widget _botaoSeta(IconData icone, VoidCallback aoTocar) {
+    return SizedBox(
+      width: 36,
+      height: 36,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        onPressed: aoTocar,
+        icon: Icon(icone, color: AppCores.textoBranco, size: 24),
+      ),
+    );
+  }
 
-                  final quantidade = _quantidadeOS[chave] ?? 0;
+  // ====================================================
+  // CÉLULA DO DIA
+  // ====================================================
 
-                  return GestureDetector(
-                    onTap: () {
-                      widget.onDateSelected(day);
+  Widget _celula(DateTime dia, DateTime hoje) {
+    final feriados = _feriados.doDia(dia);
+    final cor = corDoDia(dia, feriados);
 
-                      setState(() {});
-                    },
+    final selecionado = _mesmoDia(dia, widget.selectedDate);
+    final ehHoje = _mesmoDia(dia, hoje);
+    final quantidade = _quantidadeOS[_chave(dia)] ?? 0;
 
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 200),
+    final destaque =
+        feriados.isNotEmpty ||
+        dia.weekday == DateTime.sunday ||
+        dia.weekday == DateTime.saturday;
 
-                      width: 80,
+    final celula = GestureDetector(
+      onTap: () => widget.onDateSelected(dia),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        margin: const EdgeInsets.symmetric(horizontal: 2),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: selecionado
+              ? AppCores.primaria
+              : (destaque ? cor.withOpacity(0.11) : Colors.white10),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: selecionado
+                ? AppCores.primaria
+                : (ehHoje
+                      ? AppCores.primaria
+                      : (destaque ? cor.withOpacity(0.35) : Colors.transparent)),
+            width: ehHoje && !selecionado ? 1.5 : 1,
+          ),
+          boxShadow: selecionado
+              ? [
+                  BoxShadow(
+                    color: AppCores.primaria.withOpacity(0.4),
+                    blurRadius: 12,
+                    offset: const Offset(0, 4),
+                  ),
+                ]
+              : null,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              _diasCurtos[dia.weekday % 7],
+              style: TextStyle(
+                color: selecionado ? Colors.white70 : cor.withOpacity(0.85),
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 0.3,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '${dia.day}',
+              style: TextStyle(
+                color: selecionado ? Colors.white : cor,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                height: 1.1,
+              ),
+            ),
+            const SizedBox(height: 6),
+            _indicadorOS(quantidade, selecionado, feriados.isNotEmpty, cor),
+          ],
+        ),
+      ),
+    );
 
-                      padding: const EdgeInsets.all(10),
+    if (feriados.isEmpty) return celula;
 
-                      decoration: BoxDecoration(
-                        color: isSelected ? AppCores.primaria : Colors.white10,
+    return Tooltip(message: descricaoFeriados(feriados), child: celula);
+  }
 
-                        borderRadius: BorderRadius.circular(14),
+  /// Bolinha com a quantidade de OS, ou um ponto de feriado.
+  Widget _indicadorOS(int quantidade, bool selecionado, bool feriado, Color cor) {
+    if (quantidade > 0) {
+      return Container(
+        constraints: const BoxConstraints(minWidth: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+        decoration: BoxDecoration(
+          color: selecionado
+              ? Colors.white
+              : AppCores.concluido.withOpacity(0.18),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Text(
+          '$quantidade',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            color: selecionado ? AppCores.primaria : AppCores.concluido,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+      );
+    }
 
-                        border: Border.all(
-                          color: isSelected
-                              ? AppCores.primaria
-                              : Colors.white12,
-                        ),
-                      ),
+    return Container(
+      width: 5,
+      height: 5,
+      margin: const EdgeInsets.symmetric(vertical: 6.5),
+      decoration: BoxDecoration(
+        color: feriado
+            ? (selecionado ? Colors.white : cor)
+            : Colors.white.withOpacity(0.14),
+        shape: BoxShape.circle,
+      ),
+    );
+  }
 
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            _nomeDiaSemana(day),
-                            style: TextStyle(
-                              color: isSelected ? Colors.white : Colors.white70,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
+  // ====================================================
+  // RESUMO DO DIA SELECIONADO
+  // ====================================================
 
-                          const SizedBox(height: 2),
+  Widget _resumoDoDia() {
+    final dia = widget.selectedDate;
+    final feriados = _feriados.doDia(dia);
+    final quantidade = _quantidadeOS[_chave(_soData(dia))];
 
-                          Text(
-                            '${day.day}',
-                            style: TextStyle(
-                              color: isSelected
-                                  ? Colors.white
-                                  : AppCores.textoBranco,
-                              fontWeight: FontWeight.bold,
-                              fontSize: 18,
-                            ),
-                          ),
+    final titulo =
+        '${_diasLongos[dia.weekday % 7]}, ${dia.day} de '
+        '${_meses[dia.month - 1]}';
 
-                          Text(
-                            _nomeMes(day),
-                            style: TextStyle(
-                              color: isSelected
-                                  ? Colors.white70
-                                  : AppCores.textoCinza,
-                              fontSize: 10,
-                            ),
-                          ),
+    String textoOS;
 
-                          const SizedBox(height: 2),
+    if (_loading && quantidade == null) {
+      textoOS = 'Carregando...';
+    } else if (quantidade == null) {
+      textoOS = 'Dia fora da semana exibida';
+    } else if (quantidade == 0) {
+      textoOS = 'Nenhuma OS agendada';
+    } else if (quantidade == 1) {
+      textoOS = '1 OS agendada';
+    } else {
+      textoOS = '$quantidade OS agendadas';
+    }
 
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 2,
-                            ),
-                            decoration: BoxDecoration(
-                              color: quantidade > 0
-                                  ? Colors.green.withOpacity(.15)
-                                  : Colors.white10,
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              '$quantidade',
-                              style: TextStyle(
-                                color: quantidade > 0
-                                    ? Colors.greenAccent
-                                    : Colors.white54,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                        ],
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: Colors.black.withOpacity(0.18),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            titulo,
+            style: const TextStyle(
+              color: AppCores.textoBranco,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            textoOS,
+            style: const TextStyle(
+              color: AppCores.textoSecundario,
+              fontSize: 12,
+            ),
+          ),
+          for (final f in feriados)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Row(
+                children: [
+                  Icon(Icons.celebration_rounded,
+                      size: 14, color: corDoFeriado(f.tipo)),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      '${f.rotuloTipo}: ${f.nome}',
+                      style: TextStyle(
+                        color: corDoFeriado(f.tipo),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  );
-                },
+                  ),
+                ],
               ),
             ),
         ],

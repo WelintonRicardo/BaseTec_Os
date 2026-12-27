@@ -26,6 +26,8 @@ class FinanceiroRepository {
   // LISTAR LANÇAMENTOS FINANCEIROS
   // ==========================================================
 
+  static const int _tamanhoPagina = 1000;
+
   Future<List<Map<String, dynamic>>> listarLancamentos({
     DateTime? dataInicial,
     DateTime? dataFinal,
@@ -53,12 +55,28 @@ class FinanceiroRepository {
       );
     }
 
-    final resposta = await consulta.order(
-      'data_lancamento',
-      ascending: false,
-    );
+    // O Supabase devolve no máximo 1000 linhas por consulta; por isso
+    // buscamos em páginas até acabar (evita cortar períodos longos).
+    final todos = <Map<String, dynamic>>[];
 
-    return List<Map<String, dynamic>>.from(resposta);
+    var de = 0;
+
+    while (true) {
+      final lote = await consulta
+          .order('data_lancamento', ascending: false)
+          .order('id')
+          .range(de, de + _tamanhoPagina - 1);
+
+      final lista = List<Map<String, dynamic>>.from(lote);
+
+      todos.addAll(lista);
+
+      if (lista.length < _tamanhoPagina) break;
+
+      de += _tamanhoPagina;
+    }
+
+    return todos;
   }
 
   // ==========================================================
@@ -95,19 +113,35 @@ class FinanceiroRepository {
 
     if (empresaId == null) return [];
 
-    final resposta = await _supabase
-        .from('gastos_tecnicos')
-        .select(
-          'id, empresa_id, tecnico_id, descricao, valor, '
-          'categoria, data_gasto, status, forma_pagamento, '
-          'ordem_servico_id',
-        )
-        .eq('empresa_id', empresaId)
-        .gte('data_gasto', dataInicial.toIso8601String())
-        .lt('data_gasto', dataFinal.toIso8601String())
-        .order('data_gasto', ascending: false);
+    final todos = <Map<String, dynamic>>[];
 
-    return List<Map<String, dynamic>>.from(resposta);
+    var de = 0;
+
+    while (true) {
+      final lote = await _supabase
+          .from('gastos_tecnicos')
+          .select(
+            'id, empresa_id, tecnico_id, descricao, valor, '
+            'categoria, data_gasto, status, forma_pagamento, '
+            'ordem_servico_id',
+          )
+          .eq('empresa_id', empresaId)
+          .gte('data_gasto', dataInicial.toIso8601String())
+          .lt('data_gasto', dataFinal.toIso8601String())
+          .order('data_gasto', ascending: false)
+          .order('id')
+          .range(de, de + _tamanhoPagina - 1);
+
+      final lista = List<Map<String, dynamic>>.from(lote);
+
+      todos.addAll(lista);
+
+      if (lista.length < _tamanhoPagina) break;
+
+      de += _tamanhoPagina;
+    }
+
+    return todos;
   }
 
   // ==========================================================
@@ -315,34 +349,70 @@ class FinanceiroRepository {
       'origem_id': osId,
     };
 
-    final existente = await _supabase
+    // Busca TODOS os lançamentos desta OS (e não só um): se por algum motivo
+    // existir mais de um, o app não pode travar. Atualiza o mais antigo.
+    final existentes = await _supabase
         .from('financeiro_lancamentos')
         .select('id')
         .eq('empresa_id', empresaId)
         .eq('origem', 'os')
         .eq('origem_id', osId)
-        .maybeSingle();
+        .order('criado_em', ascending: true)
+        .limit(1);
 
-    if (existente != null) {
-      await _supabase
-          .from('financeiro_lancamentos')
-          .update(dados)
-          .eq('id', existente['id'].toString())
-          .eq('empresa_id', empresaId);
+    if (existentes.isNotEmpty) {
+      await _atualizarLancamentoDaOS(
+        existentes.first['id'].toString(),
+        empresaId,
+        dados,
+      );
 
       return;
     }
 
     if (total <= 0) return;
 
+    try {
+      await _supabase.from('financeiro_lancamentos').insert({
+        ...dados,
+        'empresa_id': empresaId,
+        'status': 'pendente',
+        'forma_pagamento': 'PIX',
+        'data_lancamento': DateTime.now().toIso8601String(),
+      });
+    } on PostgrestException catch (e) {
+      // 23505 = outro aparelho/aba criou o mesmo lançamento no mesmo instante
+      // (índice único da etapa 2 do SQL 49). Basta atualizar o que já existe.
+      if (e.code != '23505') rethrow;
+
+      final criado = await _supabase
+          .from('financeiro_lancamentos')
+          .select('id')
+          .eq('empresa_id', empresaId)
+          .eq('origem', 'os')
+          .eq('origem_id', osId)
+          .order('criado_em', ascending: true)
+          .limit(1);
+
+      if (criado.isNotEmpty) {
+        await _atualizarLancamentoDaOS(
+          criado.first['id'].toString(),
+          empresaId,
+          dados,
+        );
+      }
+    }
+  }
+
+  Future<void> _atualizarLancamentoDaOS(
+    String lancamentoId,
+    String empresaId,
+    Map<String, dynamic> dados,
+  ) async {
     await _supabase
         .from('financeiro_lancamentos')
-        .insert({
-      ...dados,
-      'empresa_id': empresaId,
-      'status': 'pendente',
-      'forma_pagamento': 'PIX',
-      'data_lancamento': DateTime.now().toIso8601String(),
-    });
+        .update(dados)
+        .eq('id', lancamentoId)
+        .eq('empresa_id', empresaId);
   }
 }

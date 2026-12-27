@@ -14,12 +14,20 @@ class MenuConfiguracoesWidget extends StatelessWidget {
   final ValueChanged<int> onSelecionar;
   final bool horizontal;
 
+  /// Cartão exibido no rodapé do menu lateral (ex.: plano e upgrade).
+  final Widget? rodape;
+
+  /// Índices das categorias com configuração essencial pendente.
+  final Set<int> comPendencia;
+
   const MenuConfiguracoesWidget({
     super.key,
     required this.categorias,
     required this.selecionado,
     required this.onSelecionar,
     required this.horizontal,
+    this.rodape,
+    this.comPendencia = const {},
   });
 
   @override
@@ -63,49 +71,39 @@ class MenuConfiguracoesWidget extends StatelessWidget {
               'GERENCIAMENTO',
               style: TextStyle(
                 color: AppCores.textoCinza,
-                fontSize: 10,
+                fontSize: 11.5,
                 fontWeight: FontWeight.bold,
                 letterSpacing: 1.2,
               ),
             ),
           ),
           const SizedBox(height: 18),
-          ...List.generate(
-            categorias.length,
-            (index) => Padding(
-              padding: const EdgeInsets.only(bottom: 7),
-              child: _buildItem(index),
+          // Rola quando a tela é baixa e as categorias não cabem.
+          Expanded(
+            child: ListView(
+              padding: EdgeInsets.zero,
+              children: List.generate(
+                categorias.length,
+                (index) => Padding(
+                  padding: const EdgeInsets.only(bottom: 7),
+                  child: _buildItem(index),
+                ),
+              ),
             ),
           ),
-          const Spacer(),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: AppCores.superficie,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppCores.bordaEscura),
-            ),
-            child: const Row(
-              children: [
-                Icon(
-                  Icons.tune_rounded,
-                  color: AppCores.textoSecundario,
-                  size: 19,
-                ),
-                SizedBox(width: 9),
-                Expanded(
-                  child: Text(
-                    'Preferências administrativas',
-                    style: TextStyle(
-                      color: AppCores.textoSecundario,
-                      fontSize: 11,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          if (rodape != null) rodape!,
         ],
+      ),
+    );
+  }
+
+  Widget _bolinhaPendente() {
+    return Container(
+      width: 8,
+      height: 8,
+      decoration: const BoxDecoration(
+        color: AppCores.pendente,
+        shape: BoxShape.circle,
       ),
     );
   }
@@ -126,12 +124,12 @@ class MenuConfiguracoesWidget extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             color: ativo
-                ? AppCores.primaria.withOpacity(0.15)
+                ? AppCores.primaria.withValues(alpha: 0.15)
                 : Colors.transparent,
             borderRadius: BorderRadius.circular(10),
             border: Border.all(
               color: ativo
-                  ? AppCores.primaria.withOpacity(0.35)
+                  ? AppCores.primaria.withValues(alpha: 0.35)
                   : AppCores.bordaEscura,
             ),
           ),
@@ -152,12 +150,16 @@ class MenuConfiguracoesWidget extends StatelessWidget {
                   color: ativo
                       ? AppCores.textoPrincipal
                       : AppCores.textoSecundario,
-                  fontSize: 12,
+                  fontSize: 14,
                   fontWeight: ativo
                       ? FontWeight.bold
                       : FontWeight.w500,
                 ),
               ),
+              if (comPendencia.contains(index)) ...[
+                const SizedBox(width: 6),
+                _bolinhaPendente(),
+              ],
             ],
           ),
         ),
@@ -171,16 +173,21 @@ class MenuConfiguracoesWidget extends StatelessWidget {
         duration: const Duration(milliseconds: 180),
         padding: const EdgeInsets.symmetric(
           horizontal: 12,
-          vertical: 13,
+          vertical: 12,
         ),
         decoration: BoxDecoration(
-          color: ativo
-              ? AppCores.primaria.withOpacity(0.13)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          gradient: ativo
+              ? LinearGradient(
+                  colors: [
+                    AppCores.primaria.withValues(alpha: 0.20),
+                    AppCores.primaria.withValues(alpha: 0.05),
+                  ],
+                )
+              : null,
+          borderRadius: BorderRadius.circular(14),
           border: Border.all(
             color: ativo
-                ? AppCores.primaria.withOpacity(0.25)
+                ? AppCores.primaria.withValues(alpha: 0.35)
                 : Colors.transparent,
           ),
         ),
@@ -188,7 +195,7 @@ class MenuConfiguracoesWidget extends StatelessWidget {
           children: [
             Icon(
               categoria.icone,
-              size: 20,
+              size: 24,
               color: ativo
                   ? AppCores.primaria
                   : AppCores.textoSecundario,
@@ -204,7 +211,7 @@ class MenuConfiguracoesWidget extends StatelessWidget {
                       color: ativo
                           ? AppCores.textoPrincipal
                           : AppCores.textoSecundario,
-                      fontSize: 13,
+                      fontSize: 16,
                       fontWeight: ativo
                           ? FontWeight.bold
                           : FontWeight.w500,
@@ -213,16 +220,20 @@ class MenuConfiguracoesWidget extends StatelessWidget {
                   const SizedBox(height: 3),
                   Text(
                     categoria.descricao,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: AppCores.textoCinza,
-                      fontSize: 10,
+                      fontSize: 12.5,
                     ),
                   ),
                 ],
               ),
             ),
+            if (comPendencia.contains(index)) ...[
+              _bolinhaPendente(),
+              const SizedBox(width: 6),
+            ],
             if (ativo)
               const Icon(
                 Icons.chevron_right_rounded,

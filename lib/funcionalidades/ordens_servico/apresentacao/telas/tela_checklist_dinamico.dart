@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../controle/checklist_cubit.dart';
-import '../../modelos/checklist_modelo.dart';
 
 import '../widgets/modal_assinatura_widget.dart';
 

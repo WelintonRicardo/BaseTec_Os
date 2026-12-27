@@ -1,17 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../../../compartilhado/regras/regras_acesso.dart';
-import '../../../../compartilhado/config/app_secrets.dart';
-import '../../../rota/services/geocoding_service.dart';
 
-
+/// Cadastro e login de técnicos.
+///
+/// O cadastro é feito pelo servidor (função "cadastrar-tecnico"): ele
+/// descobre a empresa do gestor logado, confere o limite do plano e cria
+/// o login do técnico sem trocar a sessão do gestor.
 class TecnicoController {
   final SupabaseClient _supabase = Supabase.instance.client;
 
   final ValueNotifier<bool> loading = ValueNotifier(false);
   final ValueNotifier<String?> error = ValueNotifier(null);
   final ValueNotifier<bool> success = ValueNotifier(false);
-  
 
   // =========================
   // VALIDAÇÕES
@@ -29,7 +29,7 @@ class TecnicoController {
       return 'Email obrigatório';
     }
 
-    final regex = RegExp(r'^[^@]+@[^@]+\.[^@]+');
+    final regex = RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$');
 
     if (!regex.hasMatch(v.trim())) {
       return 'Email inválido';
@@ -43,8 +43,8 @@ class TecnicoController {
       return 'Senha obrigatória';
     }
 
-    if (v.length < 6) {
-      return 'Senha deve ter ao menos 6 caracteres';
+    if (v.length < 8) {
+      return 'Senha deve ter ao menos 8 caracteres';
     }
 
     return null;
@@ -66,7 +66,8 @@ class TecnicoController {
     String? numero,
     String? complemento,
   }) async {
-    // VALIDAÇÕES
+    if (loading.value) return;
+
     final emailErr = validateEmail(email);
 
     if (emailErr != null) {
@@ -91,147 +92,97 @@ class TecnicoController {
       return;
     }
 
+    if (_supabase.auth.currentUser == null) {
+      error.value = 'Usuário não autenticado.';
+      return;
+    }
+
     loading.value = true;
     error.value = null;
     success.value = false;
 
     try {
-      // =================================
-      // USUÁRIO LOGADO (GESTOR)
-      // =================================
+      // Localização da residência: o cadastro do técnico não tem CEP,
+      // então ela é preenchida depois, junto com o endereço completo.
+      const double? latitudeResidencia = null;
+      const double? longitudeResidencia = null;
 
-      final gestor = _supabase.auth.currentUser;
-
-      if (gestor == null) {
-        throw Exception("Gestor não autenticado.");
-      }
-
-      // =================================
-      // BUSCAR EMPRESA DO GESTOR
-      // =================================
-
-      final user = _supabase.auth.currentUser;
-
-      if (user == null) {
-        error.value = "Usuário não autenticado.";
-        loading.value = false;
-        return;
-      }
-
-      final perfil = await _supabase
-          .from('perfis')
-          .select('empresa_id')
-          .eq('id', user.id)
-          .maybeSingle();
-
-      if (perfil == null) {
-        error.value = "Perfil do gestor não encontrado.";
-        loading.value = false;
-        return;
-      }
-
-      final empresaId = perfil['empresa_id'];
-      // =================================
-      // GEOCODING RESIDÊNCIA
-      // =================================
-
-      double? latitudeResidencia;
-      double? longitudeResidencia;
-
-      if ((rua ?? '').isNotEmpty &&
-          (numero ?? '').isNotEmpty &&
-          (cidade ?? '').isNotEmpty &&
-          (estado ?? '').isNotEmpty) {
-        final geo = await GeocodingService(apiKey: AppSecrets.googleMapsApiKey)
-            .buscarCoordenadas(
-              rua: rua!,
-              numero: numero!,
-              cidade: cidade!,
-              estado: estado!,
-            );
-
-        latitudeResidencia = geo?.latitude;
-        longitudeResidencia = geo?.longitude;
-
-        debugPrint(
-          'RESIDENCIA TECNICO -> '
-          '$latitudeResidencia , $longitudeResidencia',
-        );
-      }
-      // =================================
-      // CRIAR USUÁRIO AUTH DO TÉCNICO
-      // =================================
-
-      final authRes = await _supabase.auth.signUp(
-        email: email,
-        password: senha,
+      final resposta = await _supabase.functions.invoke(
+        'cadastrar-tecnico',
+        body: {
+          'nome': nome.trim(),
+          'email': email.trim().toLowerCase(),
+          'senha': senha,
+          'cpf_rg': cpfRg.trim(),
+          'telefone': telefone?.trim(),
+          'cidade': cidade?.trim(),
+          'rua': rua?.trim(),
+          'numero': numero?.trim(),
+          'complemento': complemento?.trim(),
+          'latitude_residencia': latitudeResidencia,
+          'longitude_residencia': longitudeResidencia,
+        },
       );
 
-      final tecnicoUser = authRes.user;
+      final dados = resposta.data;
 
-      if (tecnicoUser == null) {
-        throw Exception("Não foi possível criar usuário do técnico.");
+      if (dados is! Map || dados['ok'] != true) {
+        throw Exception(
+          dados is Map && dados['erro'] != null
+              ? dados['erro'].toString()
+              : 'Resposta inesperada do servidor.',
+        );
       }
-
-      // =================================
-      // CRIAR TÉCNICO
-      // =================================
-
-      await _supabase.from('tecnicos').insert({
-        'user_id': tecnicoUser.id,
-
-        'nome': nome,
-        'email': email,
-        'cpf_rg': cpfRg,
-        'telefone': telefone,
-
-        'cidade': cidade,
-        'rua': rua,
-        'numero': numero,
-        'complemento': complemento,
-
-        'latitude_residencia': latitudeResidencia,
-        'longitude_residencia': longitudeResidencia,
-
-        'empresa_id': empresaId,
-
-        'acesso': NivelAcesso.tecnico.name.toUpperCase(),
-      });
 
       success.value = true;
     } catch (e) {
-      error.value = "Erro ao cadastrar técnico: $e";
+      error.value = _mensagemDeErro(e);
     } finally {
       loading.value = false;
     }
   }
 
-  Future<void> atualizarCoordenadasWelinton() async {
-    debugPrint('INICIOU ATUALIZAR COORDENADAS');
+  /// Lê a mensagem enviada pelo servidor (sem depender do tipo do pacote).
+  String _mensagemDeErro(Object e) {
+    debugPrint('ERRO cadastrar-tecnico: $e');
 
-    final geo = await GeocodingService(apiKey: AppSecrets.googleMapsApiKey)
-        .buscarCoordenadas(
-          rua: 'petronio portela',
-          numero: '27',
-          cidade: 'Franco da Rocha',
-          estado: 'SP',
-        );
+    dynamic detalhes;
+    int? status;
 
-    if (geo == null) {
-      debugPrint('Não foi possível localizar endereço');
-      return;
+    try {
+      detalhes = (e as dynamic).details;
+    } catch (_) {}
+
+    try {
+      status = (e as dynamic).status as int?;
+    } catch (_) {}
+
+    // Mensagem clara enviada pela função.
+    if (detalhes is Map && detalhes['erro'] != null) {
+      return detalhes['erro'].toString();
     }
 
-    debugPrint('LAT: ${geo.latitude}');
-    debugPrint('LNG: ${geo.longitude}');
+    if (status == 404) {
+      return 'A função de cadastro ainda não foi publicada no servidor '
+          '(cadastrar-tecnico).';
+    }
 
-    await _supabase
-        .from('tecnicos')
-        .update({
-          'latitude_residencia': geo.latitude,
-          'longitude_residencia': geo.longitude,
-        })
-        .eq('id', '9eb689e4-5f74-4c9a-8e11-1d915cfb1bc8');
+    if (status == 401) {
+      return 'Sua sessão expirou. Saia e entre novamente.';
+    }
+
+    final texto = e.toString().toLowerCase();
+
+    if (texto.contains('failed to fetch') ||
+        texto.contains('clientexception') ||
+        texto.contains('socket') ||
+        texto.contains('failed host lookup')) {
+      return 'Não foi possível falar com o servidor. Verifique a internet '
+          'e se a função "cadastrar-tecnico" foi publicada.';
+    }
+
+    return 'Não foi possível cadastrar o técnico '
+        '(${status ?? 'erro'}): ${detalhes ?? e}';
   }
 
   // =========================
@@ -245,14 +196,12 @@ class TecnicoController {
     loading.value = true;
     error.value = null;
 
-    
-
     try {
       await _supabase.auth.signInWithPassword(email: email, password: senha);
 
       success.value = true;
     } catch (e) {
-      error.value = "Erro ao fazer login: $e";
+      error.value = 'Erro ao fazer login: $e';
     } finally {
       loading.value = false;
     }
@@ -271,5 +220,4 @@ class TecnicoController {
     error.dispose();
     success.dispose();
   }
-
 }

@@ -1,6 +1,8 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../compartilhado/permissoes/permissoes_usuario.dart';
+
 class AuthService {
   static final SupabaseClient _client = Supabase.instance.client;
 
@@ -56,13 +58,20 @@ class AuthService {
         .trim()
         .toUpperCase();
 
+    final permissoes = PermissoesUsuario.instancia;
+
     switch (acesso) {
+      case 'ADMINISTRADOR':
+        await permissoes.carregar(administrador: true);
+        return 'administrador';
+
       case 'ADM':
       case 'ADMIN':
-      case 'ADMINISTRADOR':
+        await permissoes.carregar(administrador: false);
         return 'admin';
 
       case 'GESTOR':
+        await permissoes.carregar(administrador: false);
         return 'gestor';
 
       case 'TECNICO':

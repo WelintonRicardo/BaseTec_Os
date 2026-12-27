@@ -16,6 +16,9 @@
     <!-- Notificação do serviço -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- Instalar a atualização do app direto de dentro dele -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- Câmera e fotos -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
@@ -24,7 +27,7 @@
         android:maxSdkVersion="28" />
 
     <application
-        android:label="basetec_os"
+        android:label="BaseTec OS"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
 
@@ -52,9 +55,43 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
+        <!-- Avisos push (Firebase Cloud Messaging) com o app fechado -->
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="avisos_os" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_icon"
+            android:resource="@drawable/ic_stat_basetec" />
+        <meta-data
+            android:name="com.google.firebase.messaging.default_notification_color"
+            android:resource="@android:color/white" />
+
+        <!-- Atualização do app por dentro do próprio app (ota_update 7.x) -->
+        <provider
+            android:name="sk.fourq.otaupdate.OtaUpdateFileProvider"
+            android:authorities="${applicationId}.ota_update_provider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/filepaths" />
+        </provider>
+
+        <receiver
+            android:name="sk.fourq.otaupdate.InstallResultReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="${applicationId}.ACTION_INSTALL_COMPLETE" />
+            </intent-filter>
+        </receiver>
+
     </application>
 
     <queries>
+        <!-- WhatsApp (comum e Business) para o botão de avisar o cliente -->
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+
         <intent>
             <action android:name="android.intent.action.DIAL" />
             <data android:scheme="tel" />

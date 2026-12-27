@@ -6,9 +6,18 @@ import '../../../../compartilhado/tema_cores.dart';
 class CabecalhoConfiguracoesWidget extends StatelessWidget {
   final bool isDesktop;
 
+  /// Ação em destaque (ex.: botão de upgrade).
+  final Widget? acao;
+
+  /// Volta para a tela inicial (painel), fechando as telas empilhadas.
+  static void _voltarAoInicio(BuildContext context) {
+    Navigator.of(context).popUntil((rota) => rota.isFirst);
+  }
+
   const CabecalhoConfiguracoesWidget({
     super.key,
     required this.isDesktop,
+    this.acao,
   });
 
   @override
@@ -27,11 +36,22 @@ class CabecalhoConfiguracoesWidget extends StatelessWidget {
       ),
       child: Row(
         children: [
+          if (!isDesktop) ...[
+            IconButton(
+              tooltip: 'Voltar ao início',
+              onPressed: () => _voltarAoInicio(context),
+              icon: const Icon(
+                Icons.arrow_back_rounded,
+                color: AppCores.textoPrincipal,
+              ),
+            ),
+            const SizedBox(width: 4),
+          ],
           Container(
             width: 44,
             height: 44,
             decoration: BoxDecoration(
-              color: AppCores.primaria.withOpacity(0.13),
+              color: AppCores.primaria.withValues(alpha: 0.13),
               borderRadius: BorderRadius.circular(12),
             ),
             child: const Icon(
@@ -64,7 +84,28 @@ class CabecalhoConfiguracoesWidget extends StatelessWidget {
               ],
             ),
           ),
+          if (acao != null) ...[
+            acao!,
+            const SizedBox(width: 12),
+          ],
           if (isDesktop) ...[
+            OutlinedButton.icon(
+              onPressed: () => _voltarAoInicio(context),
+              icon: const Icon(Icons.home_rounded, size: 18),
+              label: const Text('Voltar ao início'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppCores.textoPrincipal,
+                side: const BorderSide(color: AppCores.bordaEscura),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(20),
+                ),
+              ),
+            ),
+            const SizedBox(width: 12),
             Container(
               padding: const EdgeInsets.symmetric(
                 horizontal: 12,

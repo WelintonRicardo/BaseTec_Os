@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
+import '../../../../compartilhado/regras/regras_empresa.dart';
 
 import '../../controle/services/execucao_os_service.dart';
 import '../../controle/services/execucao_formulario_service.dart';
@@ -26,6 +27,7 @@ import '../widgets/card_status.dart';
 
 import '../widgets/checklist/maquina_lavar_top_load.dart';
 import '../widgets/checklist/checklist_tradicional.dart';
+import '../widgets/card_pecas_os.dart';
 
 import '../../controle/services/cronometro_atendimento_service.dart';
 import '../widgets/cronometro_atendimento_card.dart';
@@ -62,6 +64,8 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
 
   Timer? timer;
   Timer? debounceSalvamento;
+  bool salvamentoEmAndamento = false;
+  bool salvamentoPendente = false;
 
   int segundos = 0;
 
@@ -73,6 +77,9 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
   final defeitoController = TextEditingController();
   final solucaoController = TextEditingController();
   final observacaoFinalController = TextEditingController();
+
+  // Nome de quem acompanhou o atendimento (sai com a assinatura do cliente).
+  final assinanteClienteController = TextEditingController();
 
   bool reparoEfetuado = false;
   String statusFinal = 'concluido';
@@ -86,14 +93,20 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
   String fotoInicioExt = 'jpg';
   String fotoFimExt = 'jpg';
 
+  // Na tela a caneta é branca (fundo escuro), mas o arquivo enviado sai com
+  // caneta PRETA sobre fundo BRANCO, para ficar legível no PDF e na página.
   final assinaturaClienteController = SignatureController(
     penStrokeWidth: 3,
     penColor: Colors.white,
+    exportPenColor: Colors.black,
+    exportBackgroundColor: Colors.white,
   );
 
   final assinaturaTecnicoController = SignatureController(
     penStrokeWidth: 3,
     penColor: Colors.white,
+    exportPenColor: Colors.black,
+    exportBackgroundColor: Colors.white,
   );
 
   // =========================================================
@@ -150,6 +163,7 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
     defeitoController.addListener(agendarSalvamento);
     solucaoController.addListener(agendarSalvamento);
     observacaoFinalController.addListener(agendarSalvamento);
+    assinanteClienteController.addListener(agendarSalvamento);
 
     assinaturaClienteController.addListener(agendarSalvamento);
     assinaturaTecnicoController.addListener(agendarSalvamento);
@@ -279,6 +293,9 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
           }
         }
 
+        assinanteClienteController.text =
+            (dados['assinante_cliente_nome'] ?? '').toString();
+
         // Restaura assinaturas.
         formularioService.restaurarAssinatura(
           assinaturaClienteController,
@@ -343,8 +360,8 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
     }
   }
 
-  // =========================================================
-  // CRONÔMETRO
+   // =========================================================
+  // CRONÔMETRO DA EXECUÇÃO
   // =========================================================
 
   void iniciarTimer() {
@@ -357,7 +374,11 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
         segundos++;
       });
 
-      agendarSalvamento();
+      // O contador atualiza a interface a cada segundo,
+      // mas o tempo só é persistido a cada 15 segundos.
+      if (segundos % 15 == 0) {
+        agendarSalvamento();
+      }
     });
   }
 
@@ -375,10 +396,24 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
     });
   }
 
-  Future<void> salvarLocalmente() async {
-    if (restaurando || inicializando) return;
+    // =========================================================
+  // SALVAR EXECUÇÃO LOCALMENTE
+  // =========================================================
 
-    try {
+  Future<void> salvarLocalmente() async {
+  if (restaurando || inicializando || !mounted) return;
+
+  if (salvamentoEmAndamento) {
+    salvamentoPendente = true;
+    return;
+  }
+
+  salvamentoEmAndamento = true;
+
+  try {
+    do {
+      salvamentoPendente = false;
+
       final dados = formularioService.prepararDados(
         execucaoId: widget.execucaoId,
         ordemServicoId: widget.ordemServico['id'],
@@ -400,21 +435,44 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
         fotoFimExt: fotoFimExt,
       );
 
-      // Mantém o modelo escolhido no armazenamento local.
+      // Complementa os dados sem passar parâmetros inexistentes.
+      dados['execucao_id'] = widget.execucaoId;
+      dados['ordem_servico_id'] = widget.ordemServico['id'];
       dados['modelo_checklist'] = modeloChecklistAtual;
 
-      // Persiste somente o checklist selecionado.
-      dados['checklist'] = checklistTradicionalAtivo ? checklistItens : [];
+      dados['checklist'] = checklistTradicionalAtivo
+          ? checklistItens
+          : <Map<String, dynamic>>[];
 
-      dados['dados_tecnicos'] = checklistInteligenteAtivo ? dadosTecnicos : {};
+      dados['dados_tecnicos'] = checklistInteligenteAtivo
+          ? dadosTecnicos
+          : <String, dynamic>{};
 
-      await localService.salvar(execucaoId: widget.execucaoId, dados: dados);
+      dados['segundos'] = segundos;
+      dados['reparo_efetuado'] = reparoEfetuado;
+      dados['status_final'] = statusFinal;
+      dados['foto_inicio_url'] = fotoInicioUrl;
+      dados['foto_fim_url'] = fotoFimUrl;
+      dados['foto_inicio_ext'] = fotoInicioExt;
+      dados['foto_fim_ext'] = fotoFimExt;
+      dados['assinante_cliente_nome'] = assinanteClienteController.text.trim();
 
-      debugPrint('Execução salva localmente no Sembast.');
-    } catch (e) {
-      debugPrint('Erro ao salvar execução localmente: $e');
-    }
+      await localService.salvar(
+        execucaoId: widget.execucaoId,
+        dados: dados,
+      );
+
+      debugPrint(
+        'EXECUÇÃO SALVA LOCALMENTE: ${widget.execucaoId}',
+      );
+    } while (salvamentoPendente && mounted);
+  } catch (e, stack) {
+    debugPrint('ERRO AO SALVAR EXECUÇÃO LOCALMENTE: $e');
+    debugPrint('$stack');
+  } finally {
+    salvamentoEmAndamento = false;
   }
+}
 
   // =========================================================
   // ALTERAÇÃO DO CHECKLIST INTELIGENTE
@@ -549,37 +607,13 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
     required String extensao,
   }) async {
     if (bytes == null || bytes.isEmpty) return;
-
-    final path = 'execucoes/${widget.execucaoId}_$tipo.$extensao';
-
-    await supabase.storage
-        .from('execucoes-os')
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: const FileOptions(upsert: true),
-        );
-
-    final url = supabase.storage.from('execucoes-os').getPublicUrl(path);
-
-    final coluna = tipo == 'inicio' ? 'foto_inicio' : 'foto_fim';
-
-    await supabase
-        .from('execucoes_os')
-        .update({coluna: url})
-        .eq('id', widget.execucaoId);
-
-    if (!mounted) return;
-
-    setState(() {
-      if (tipo == 'inicio') {
-        fotoInicioUrl = url;
-      } else {
-        fotoFimUrl = url;
-      }
-    });
-
-    await salvarLocalmente();
+    await localService.salvarMidia(
+      execucaoId: widget.execucaoId,
+      nomeArquivo: tipo == 'inicio'
+          ? 'foto_inicio.$extensao'
+          : 'foto_fim.$extensao',
+      bytes: bytes,
+    );
   }
 
   // =========================================================
@@ -587,25 +621,26 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
   // =========================================================
 
   Future<void> salvarExecucao() async {
-    await execucaoService.salvarExecucaoCompleta(
+    await localService.salvar(
       execucaoId: widget.execucaoId,
-      solicitacao: solicitacaoController.text.trim(),
-      defeito: defeitoController.text.trim(),
-      solucao: solucaoController.text.trim(),
-      observacaoFinal: observacaoFinalController.text.trim(),
-      statusFinal: statusFinal,
-      reparoEfetuado: reparoEfetuado,
-
-      // Modelo selecionado pelo técnico.
-      modeloChecklist: modeloChecklistAtual,
-
-      // Envia somente o checklist tradicional.
-      checklist: checklistTradicionalAtivo ? checklistItens : null,
-
-      // Envia somente o checklist inteligente.
-      dadosTecnicos: checklistInteligenteAtivo ? dadosTecnicos : null,
+      dados: {
+        'solicitacao': solicitacaoController.text.trim(),
+        'defeito': defeitoController.text.trim(),
+        'solucao': solucaoController.text.trim(),
+        'observacao_final': observacaoFinalController.text.trim(),
+        'status_final': statusFinal,
+        'reparo_efetuado': reparoEfetuado,
+        'modelo_checklist': modeloChecklistAtual,
+        'checklist': checklistTradicionalAtivo
+            ? checklistItens
+            : <Map<String, dynamic>>[],
+        'dados_tecnicos': checklistInteligenteAtivo
+            ? dadosTecnicos
+            : <String, dynamic>{},
+        'segundos': segundos,
+      },
     );
-  }
+}
 
   // =========================================================
   // ENVIO DAS ASSINATURAS AO SUPABASE
@@ -614,38 +649,115 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
   Future<void> salvarAssinatura({
     required SignatureController controller,
     required String nome,
-    required String coluna,
   }) async {
+    if (controller.isEmpty) return;
     final bytes = await controller.toPngBytes();
-
-    if (bytes == null || bytes.isEmpty) {
-      throw Exception('Assinatura $nome vazia.');
-    }
-
-    final path = 'assinaturas/${widget.execucaoId}_$nome.png';
-
-    await supabase.storage
-        .from('execucoes-os')
-        .uploadBinary(
-          path,
-          bytes,
-          fileOptions: const FileOptions(upsert: true),
-        );
-
-    final url = supabase.storage.from('execucoes-os').getPublicUrl(path);
-
-    await supabase
-        .from('execucoes_os')
-        .update({coluna: url})
-        .eq('id', widget.execucaoId);
+    if (bytes == null || bytes.isEmpty) return;
+    await localService.salvarMidia(
+      execucaoId: widget.execucaoId,
+      nomeArquivo: 'assinatura_$nome.png',
+      bytes: bytes,
+    );
   }
 
   // =========================================================
   // FINALIZAR EXECUÇÃO
   // =========================================================
 
+  /// Descrição do que foi feito: no checklist inteligente não há o campo
+  /// "Solução", então vale a observação final.
+  String get _servicoFeito {
+    final solucao = solucaoController.text.trim();
+    return solucao.isNotEmpty ? solucao : observacaoFinalController.text.trim();
+  }
+
+  String get _nomeStatusFinal => switch (statusFinal) {
+        'aguardando_peca' => 'Aguardando peça',
+        'cliente_ausente' => 'Cliente ausente',
+        'retorno_tecnico' => 'Retorno técnico',
+        _ => 'Concluído',
+      };
+
+  Future<bool> _confirmarFinalizacao(int totalFotos) async {
+    final faltando = [
+      if (totalFotos == 0) 'nenhuma foto',
+      if (assinaturaClienteController.isEmpty) 'sem assinatura do cliente',
+    ];
+
+    final r = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        backgroundColor: AppCores.cardEscuro,
+        title: const Text(
+          'Finalizar atendimento?',
+          style: TextStyle(color: AppCores.textoBranco),
+        ),
+        content: Text(
+          'A OS será encerrada como "$_nomeStatusFinal".'
+          '${faltando.isEmpty ? '' : '\n\nAtenção: ${faltando.join(' e ')}.'}',
+          style: const TextStyle(color: AppCores.textoSecundario),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(d, false),
+            child: const Text('Voltar'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: AppCores.concluido,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(d, true),
+            child: const Text('Finalizar'),
+          ),
+        ],
+      ),
+    );
+
+    return r == true;
+  }
+
   Future<void> finalizarExecucao() async {
     if (carregando) return;
+
+    // Nenhuma OS é concluída sem dizer o que foi feito.
+    if (statusFinal == 'concluido' && _servicoFeito.isEmpty) {
+      mostrarErro(
+        checklistTradicionalAtivo
+            ? 'Escreva o que foi feito em "Solução Aplicada" antes de concluir.'
+            : 'Escreva o que foi feito em "Observação Final" antes de concluir.',
+      );
+      return;
+    }
+
+    // Regras da empresa (Configurações > Regras das OS).
+    final regras = await RegrasEmpresa.carregar();
+
+    final totalFotos =
+        ((fotoInicio != null || (fotoInicioUrl?.isNotEmpty ?? false)) ? 1 : 0) +
+            ((fotoFim != null || (fotoFimUrl?.isNotEmpty ?? false)) ? 1 : 0);
+
+    final pendencia = regras.validarConclusao(
+      statusFinal: statusFinal,
+      fotos: totalFotos,
+      temAssinaturaCliente: assinaturaClienteController.isNotEmpty,
+      descricao: _servicoFeito,
+    );
+
+    if (pendencia != null) {
+      mostrarErro(pendencia);
+      return;
+    }
+
+    if (assinaturaClienteController.isNotEmpty &&
+        assinanteClienteController.text.trim().isEmpty) {
+      mostrarErro(
+          'Informe o nome de quem acompanhou o atendimento (acima da assinatura).');
+      return;
+    }
+
+    if (!mounted || !await _confirmarFinalizacao(totalFotos)) return;
+    if (!mounted || carregando) return;
 
     try {
       setState(() {
@@ -677,30 +789,33 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
       await salvarAssinatura(
         controller: assinaturaClienteController,
         nome: 'cliente',
-        coluna: 'assinatura_cliente_url',
       );
 
       await salvarAssinatura(
         controller: assinaturaTecnicoController,
         nome: 'tecnico',
-        coluna: 'assinatura_tecnico_url',
       );
 
-      // Finaliza a execução.
-      await execucaoService.finalizarExecucao(
+      // Marca localmente como concluída antes de tentar a rede. Se a rede
+      // falhar, a fila permanece e será reenviada ao voltar ao app.
+      await localService.marcarParaSincronizacao(
         execucaoId: widget.execucaoId,
-        ordemServicoId: widget.ordemServico['id'],
         duracaoSegundos: segundos,
         statusFinal: statusFinal,
       );
-      
+
+      final sincronizadas = await execucaoService.sincronizarPendentes();
+
       timer?.cancel();
 
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Execução finalizada com sucesso')),
-      );
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(sincronizadas > 0
+            ? 'Atendimento concluído e sincronizado.'
+            : 'Atendimento concluído neste aparelho. Sincronização pendente.'),
+        duration: const Duration(seconds: 5),
+      ));
       await cronometroAtendimento.finalizar();
       Navigator.pop(context);
     } catch (e) {
@@ -752,11 +867,9 @@ class _TelaExecucaoOSState extends State<TelaExecucaoOS>
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            CronometroAtendimentoCard(
-  service: cronometroAtendimento,
-),
+            CronometroAtendimentoCard(service: cronometroAtendimento),
 
-const SizedBox(height: 20),
+            const SizedBox(height: 20),
             if (checklistTradicionalAtivo) ...[
               CardSolicitacao(solicitacaoController: solicitacaoController),
 
@@ -810,6 +923,10 @@ const SizedBox(height: 20),
                 itens: checklistItens,
                 onChanged: atualizarChecklistTradicional,
               ),
+
+              const SizedBox(height: 20),
+
+              CardPecasOs(ordemServico: widget.ordemServico),
             ],
 
             if (checklistInteligenteAtivo) ...[
@@ -865,6 +982,8 @@ const SizedBox(height: 20),
             CardAssinaturas(
               assinaturaClienteController: assinaturaClienteController,
               assinaturaTecnicoController: assinaturaTecnicoController,
+              nomeClienteController: assinanteClienteController,
+              aoAssinar: agendarSalvamento,
               onLimparCliente: () {
                 assinaturaClienteController.clear();
                 agendarSalvamento();
@@ -921,6 +1040,7 @@ const SizedBox(height: 20),
     defeitoController.removeListener(agendarSalvamento);
     solucaoController.removeListener(agendarSalvamento);
     observacaoFinalController.removeListener(agendarSalvamento);
+    assinanteClienteController.removeListener(agendarSalvamento);
 
     assinaturaClienteController.removeListener(agendarSalvamento);
     assinaturaTecnicoController.removeListener(agendarSalvamento);
@@ -929,6 +1049,7 @@ const SizedBox(height: 20),
     defeitoController.dispose();
     solucaoController.dispose();
     observacaoFinalController.dispose();
+    assinanteClienteController.dispose();
 
     assinaturaClienteController.dispose();
     assinaturaTecnicoController.dispose();

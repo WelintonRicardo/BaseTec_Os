@@ -9,6 +9,25 @@ class TelaSelecaoChecklist extends StatelessWidget {
   static const String tradicional = 'tradicional';
   static const String inteligente = 'inteligente';
 
+  /// O checklist inteligente só existe para máquina de lavar. Devolve o modelo
+  /// certo para o equipamento da OS, ou null quando a OS não diz qual é (aí o
+  /// técnico escolhe).
+  static String? modeloParaEquipamento(String? equipamento) {
+    final e = (equipamento ?? '').toLowerCase().trim();
+    if (e.isEmpty) return null;
+
+    return ehMaquinaDeLavar(e) ? null : tradicional;
+  }
+
+  static bool ehMaquinaDeLavar(String texto) {
+    final t = texto.toLowerCase();
+    if (t.contains('louça') || t.contains('louca')) return false;
+
+    return RegExp(
+      r'm[aá]quina\s+(de\s+)?lava|lavadora|lava\s*-?\s*roupa',
+    ).hasMatch(t);
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -48,8 +67,8 @@ class TelaSelecaoChecklist extends StatelessWidget {
               context: context,
               titulo: 'Checklist tradicional',
               descricao:
-                  'Utiliza o modelo antigo de checklist, '
-                  'mantendo o preenchimento já conhecido.',
+                  'Serve para qualquer equipamento: defeito, solução, '
+                  'fotos e peças.',
               icone: Icons.checklist,
               modelo: tradicional,
               novo: false,
@@ -61,8 +80,8 @@ class TelaSelecaoChecklist extends StatelessWidget {
               context: context,
               titulo: 'Checklist inteligente',
               descricao:
-                  'Identificação do equipamento, sintomas, '
-                  'tipos de atendimento e perguntas dinâmicas.',
+                  'Só para máquina de lavar com abertura em cima. '
+                  'As perguntas guiam o diagnóstico.',
               icone: Icons.fact_check_outlined,
               modelo: inteligente,
               novo: true,

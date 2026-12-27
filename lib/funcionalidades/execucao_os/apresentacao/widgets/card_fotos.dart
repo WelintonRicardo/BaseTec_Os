@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
+import '../../../../compartilhado/storage/evidencias_storage_service.dart';
 
 class CardFotos extends StatelessWidget {
   final Uint8List? fotoInicio;
@@ -73,21 +74,24 @@ class CardFotos extends StatelessWidget {
             else if (fotoUrl != null && fotoUrl.isNotEmpty)
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  fotoUrl,
-                  height: 220,
-                  width: double.infinity,
-                  fit: BoxFit.cover,
-                  loadingBuilder: (context, child, progress) {
-                    if (progress == null) return child;
-
-                    return const SizedBox(
+                child: FutureBuilder<String?>(
+                  future: EvidenciasStorageService.urlAssinada(fotoUrl),
+                  builder: (context, snapshot) {
+                    if (snapshot.connectionState != ConnectionState.done) {
+                      return const SizedBox(
+                        height: 220,
+                        child: Center(child: CircularProgressIndicator()),
+                      );
+                    }
+                    final url = snapshot.data;
+                    if (url == null) return _imagemIndisponivel();
+                    return Image.network(
+                      url,
                       height: 220,
-                      child: Center(child: CircularProgressIndicator()),
+                      width: double.infinity,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => _imagemIndisponivel(),
                     );
-                  },
-                  errorBuilder: (_, __, ___) {
-                    return _imagemIndisponivel();
                   },
                 ),
               )

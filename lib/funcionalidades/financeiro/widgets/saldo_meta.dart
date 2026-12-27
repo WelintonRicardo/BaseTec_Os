@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../../../compartilhado/tema_cores.dart';
+import '../../../compartilhado/layouts/layout_erp.dart';
+import '../apresentacao/telas/tela_configuracoes_financeiras.dart';
 import '../aplicacao/financeiro_controller.dart';
 
 class SaldoMeta extends StatelessWidget {
@@ -16,6 +18,57 @@ class SaldoMeta extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final saldo = controller.saldo;
+
+    // Sem meta definida: convida a definir (em vez de mostrar um valor falso).
+    if (metaMensal <= 0) {
+      return Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(24),
+        decoration: BoxDecoration(
+          gradient: AppCores.gradienteCard,
+          borderRadius: BorderRadius.circular(28),
+          border: Border.all(color: AppCores.bordaEscura),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Meta financeira mensal',
+              style: TextStyle(
+                color: AppCores.textoBranco,
+                fontSize: 18,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Saldo do mês: R\$ ${saldo.toStringAsFixed(2)}',
+              style: const TextStyle(color: AppCores.textoSecundario),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Defina quanto você quer lucrar por mês e acompanhe o '
+              'progresso aqui.',
+              style: TextStyle(color: AppCores.textoSecundario, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            ElevatedButton.icon(
+              onPressed: () {
+                if (!LayoutErp.irParaPagina(8)) {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => const TelaConfiguracoesFinanceiras(),
+                    ),
+                  );
+                }
+              },
+              icon: const Icon(Icons.flag_rounded),
+              label: const Text('Definir meta'),
+            ),
+          ],
+        ),
+      );
+    }
 
     final double progresso = (saldo / metaMensal).clamp(0, 1).toDouble();
 

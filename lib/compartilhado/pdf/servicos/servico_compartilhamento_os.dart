@@ -1,145 +1,85 @@
-import 'dart:typed_data';
-
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../dados/repositorios/pdf_os_repository.dart';
-import '../gerador_pdf_os.dart';
+class CompartilhamentoOS {
+  const CompartilhamentoOS({
+    required this.id,
+    required this.criadoEm,
+    required this.expiraEm,
+    required this.revogadoEm,
+    required this.acessos,
+    required this.ultimoAcessoEm,
+  });
+
+  final String id;
+  final DateTime? criadoEm;
+  final DateTime? expiraEm;
+  final DateTime? revogadoEm;
+  final int acessos;
+  final DateTime? ultimoAcessoEm;
+
+  bool get ativo => revogadoEm == null &&
+      expiraEm != null && expiraEm!.isAfter(DateTime.now());
+
+  factory CompartilhamentoOS.fromMap(Map<String, dynamic> map) =>
+      CompartilhamentoOS(
+        id: map['id'].toString(),
+        criadoEm: DateTime.tryParse(map['criado_em']?.toString() ?? ''),
+        expiraEm: DateTime.tryParse(map['expira_em']?.toString() ?? ''),
+        revogadoEm: DateTime.tryParse(map['revogado_em']?.toString() ?? ''),
+        acessos: (map['acessos'] as num?)?.toInt() ?? 0,
+        ultimoAcessoEm: DateTime.tryParse(map['ultimo_acesso_em']?.toString() ?? ''),
+      );
+}
 
 class ServicoCompartilhamentoOS {
   final SupabaseClient _supabase = Supabase.instance.client;
 
-  final PdfOsRepository _osRepository = PdfOsRepository();
-
-  // =====================================================
-  // OBTER OU CRIAR LINK DO PDF
-  // =====================================================
-
   Future<String> obterOuCriarLink(int osId) async {
-    try {
-      // =================================================
-      // 1 - BUSCAR EXECUÇÃO DA OS
-      // =================================================
+    final resposta = await _supabase.functions.invoke(
+      'compartilhar-os',
+      body: {'acao': 'criar', 'os_id': osId},
+    );
+    if (resposta.status != 200 || resposta.data is! Map) {
+      final erro = resposta.data is Map ? resposta.data['erro'] : null;
+      throw Exception(erro ?? 'Não foi possível criar o link.');
+    }
+    final token = resposta.data['token']?.toString();
+    if (token == null || token.isEmpty) throw Exception('Token inválido.');
 
-      final execucao = await _supabase
-          .from('execucoes_os')
-          .select('id,pdf_link,status_execucao,criado_em')
-          .eq('ordem_servico_id', osId)
-          .order('criado_em', ascending: false)
-          .limit(1)
-          .maybeSingle();
+    final base = kIsWeb ? Uri.base.origin : 'https://basetec-os.web.app';
+    return Uri.parse(base).replace(
+      path: '/',
+      queryParameters: {'os_compartilhada': token},
+      fragment: '',
+    ).toString();
+  }
 
-      if (execucao == null) {
-        throw Exception('Nenhuma execução encontrada para esta OS');
-      }
+  Future<List<CompartilhamentoOS>> listar(int osId) async {
+    final resposta = await _supabase.functions.invoke(
+      'compartilhar-os',
+      body: {'acao': 'listar', 'os_id': osId},
+    );
+    if (resposta.status != 200 || resposta.data is! Map) {
+      final erro = resposta.data is Map ? resposta.data['erro'] : null;
+      throw Exception(erro ?? 'Não foi possível consultar os links.');
+    }
+    final links = resposta.data['links'];
+    if (links is! List) return [];
+    return links
+        .whereType<Map>()
+        .map((e) => CompartilhamentoOS.fromMap(Map<String, dynamic>.from(e)))
+        .toList();
+  }
 
-      // =================================================
-      // 2 - SE JÁ EXISTE PDF RETORNA
-      // =================================================
-
-      final pdfExistente = execucao['pdf_link'];
-
-      if (pdfExistente != null && pdfExistente.toString().isNotEmpty) {
-        return pdfExistente;
-      }
-
-      // =================================================
-      // 3 - BUSCAR OS COMPLETA
-      // =================================================
-
-      final os = await _osRepository.buscarOsPorId(osId);
-
-      if (os == null) {
-        throw Exception('OS não encontrada');
-      }
-
-      // =================================================
-      // 4 - PEGAR TÉCNICO DO RELACIONAMENTO
-      // =================================================
-
-      Map<String, dynamic>? tecnico;
-
-      final execucoes = os['execucoes_os'];
-
-      if (execucoes is List && execucoes.isNotEmpty) {
-        Map<String, dynamic>? execucaoSelecionada;
-
-        // Prioriza execução finalizada
-        for (final execucao in execucoes) {
-          if (execucao['status_execucao'] == 'finalizado') {
-            execucaoSelecionada = Map<String, dynamic>.from(execucao);
-            break;
-          }
-        }
-
-        // Caso não encontre finalizada, pega a primeira
-        execucaoSelecionada ??= Map<String, dynamic>.from(execucoes.first);
-
-        if (execucaoSelecionada['tecnico'] != null) {
-          tecnico = Map<String, dynamic>.from(execucaoSelecionada['tecnico']);
-        }
-      }
-
-      if (tecnico == null) {
-        throw Exception('Dados do técnico não encontrados');
-      }
-
-      // =================================================
-      // 5 - GERAR PDF EM MEMÓRIA
-      // =================================================
-
-      final Uint8List pdfBytes = await GeradorPdfOs.gerar(
-        os: os,
-        tecnico: tecnico,
-      );
-
-      // =================================================
-      // 6 - NOME DO ARQUIVO
-      // =================================================
-
-      final nomeArquivo = 'OS_$osId.pdf';
-
-      final caminho = 'compartilhamentos/$nomeArquivo';
-
-      // =================================================
-      // 7 - UPLOAD STORAGE
-      // =================================================
-
-      await _supabase.storage
-          .from('os_pdfs')
-          .uploadBinary(
-            caminho,
-            pdfBytes,
-            fileOptions: const FileOptions(
-              contentType: 'application/pdf',
-              upsert: true,
-            ),
-          );
-          
-
-      // =================================================
-      // 8 - GERAR URL PUBLICA
-      // =================================================
-
-      final url = _supabase.storage.from('os_pdfs').getPublicUrl(caminho);
-
-      // =================================================
-      // 9 - SALVAR LINK NA EXECUÇÃO
-      // =================================================
-
-      await _supabase
-          .from('execucoes_os')
-          .update({'pdf_link': url})
-          .eq('id', execucao['id']);
-
-      return url;
-    } catch (e, stack) {
-      print('ERRO COMPARTILHAR PDF');
-
-      print(e);
-
-      print(stack);
-
-      throw Exception('Erro ao gerar compartilhamento da OS');
+  Future<void> revogar(int osId, String linkId) async {
+    final resposta = await _supabase.functions.invoke(
+      'compartilhar-os',
+      body: {'acao': 'revogar', 'os_id': osId, 'link_id': linkId},
+    );
+    if (resposta.status != 200) {
+      final erro = resposta.data is Map ? resposta.data['erro'] : null;
+      throw Exception(erro ?? 'Não foi possível revogar o link.');
     }
   }
 }

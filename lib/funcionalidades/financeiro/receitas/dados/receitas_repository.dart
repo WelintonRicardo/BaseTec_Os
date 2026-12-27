@@ -118,7 +118,7 @@ class ReceitasRepository {
       final dataAnterior = datas[id];
 
       if (dataAnterior == null) {
-        datas[id] = data;
+        datas[id] = dataAtual.toLocal().toIso8601String();
         continue;
       }
 
@@ -127,7 +127,7 @@ class ReceitasRepository {
 
       if (dataAnteriorConvertida == null ||
           dataAtual.isAfter(dataAnteriorConvertida)) {
-        datas[id] = data;
+        datas[id] = dataAtual.toLocal().toIso8601String();
       }
     }
 

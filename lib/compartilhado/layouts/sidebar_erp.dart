@@ -7,10 +7,15 @@ class SidebarErp extends StatefulWidget {
   final int paginaAtual;
   final Function(int) onSelecionarPagina;
 
+  /// true quando o menu aparece dentro de uma gaveta (celular): fica sempre
+  /// expandido, sem o botão de recolher.
+  final bool gaveta;
+
   const SidebarErp({
     super.key,
     required this.paginaAtual,
     required this.onSelecionarPagina,
+    this.gaveta = false,
   });
 
   @override
@@ -88,7 +93,7 @@ class _SidebarErpState extends State<SidebarErp> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'WP Finance',
+                          'BaseTec OS',
                           style: TextStyle(
                             color: AppCores.textoBranco,
                             fontSize: 18,
@@ -97,7 +102,7 @@ class _SidebarErpState extends State<SidebarErp> {
                         ),
                         SizedBox(height: 4),
                         Text(
-                          'ERP Premium',
+                          'Financeiro',
                           style: TextStyle(
                             color: AppCores.textoCinza,
                             fontSize: 12,
@@ -107,7 +112,8 @@ class _SidebarErpState extends State<SidebarErp> {
                     ),
                   ),
                 ],
-                InkWell(
+                if (!widget.gaveta)
+                  InkWell(
                   borderRadius: BorderRadius.circular(12),
                   onTap: () {
                     setState(() {
@@ -138,7 +144,66 @@ class _SidebarErpState extends State<SidebarErp> {
             height: 1,
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 14),
+
+          // ===================================================
+          // VOLTAR PARA A HOME
+          // ===================================================
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Tooltip(
+              message: 'Voltar ao início',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () {
+                  // Na gaveta (celular): fecha o menu e depois sai da tela.
+                  if (widget.gaveta) Navigator.of(context).pop();
+
+                  Navigator.of(context).maybePop();
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    color: AppCores.receita.withOpacity(0.10),
+                    border: Border.all(
+                      color: AppCores.receita.withOpacity(0.30),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: expandido
+                        ? MainAxisAlignment.start
+                        : MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.home_rounded,
+                        color: AppCores.receita,
+                        size: 24,
+                      ),
+                      if (expandido) ...[
+                        const SizedBox(width: 16),
+                        const Expanded(
+                          child: Text(
+                            'Voltar ao início',
+                            style: TextStyle(
+                              color: AppCores.textoBranco,
+                              fontSize: 15,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+
+          const SizedBox(height: 14),
 
           // ===================================================
           // MENUS
@@ -254,7 +319,7 @@ class _SidebarErpState extends State<SidebarErp> {
                           ),
                           SizedBox(height: 4),
                           Text(
-                            'Plano Premium',
+                            'Painel financeiro',
                             style: TextStyle(
                               color: AppCores.textoCinza,
                               fontSize: 12,

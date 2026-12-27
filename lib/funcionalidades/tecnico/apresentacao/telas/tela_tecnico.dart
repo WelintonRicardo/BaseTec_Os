@@ -1,18 +1,28 @@
-
+import '../../../../compartilhado/atualizacao/atualizacao_app.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
 import '../../controle/tecnico_controller.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import 'tecnico_header_card.dart';
+import '../../../../compartilhado/alerta/aviso_sonoro.dart';
+import '../../../../compartilhado/alerta/banner_aviso_sonoro.dart';
+import '../../../../compartilhado/alerta/painel_avisos_os.dart';
+import '../../../../compartilhado/alerta/push_notificacoes.dart';
+
+import '../widgets/painel_tecnico_novo.dart';
 import 'tecnico_agenda_card.dart';
 import 'tecnico_os_card.dart';
 import '../widgets/tecnico_resumo_rota_card.dart';
-import '../widgets/dashboard/tecnico_atalhos_widget.dart';
-import '../widgets/drawer_tecnico.dart';
+import 'drawer_tecnico.dart';
 
+import 'package:basetec_os/funcionalidades/almoco/almoco_service.dart';
+import 'package:basetec_os/funcionalidades/almoco/card_almoco.dart';
 import 'package:basetec_os/funcionalidades/gastos/apresentacao/telas/tela_controle_gastos.dart';
+import 'tecnico_os_detalhes.dart';
+import 'package:basetec_os/funcionalidades/rota/config_rotas.dart';
+import 'package:basetec_os/funcionalidades/rota/servicos/rastreamento_deslocamento_service.dart';
 
 /// ======================================================
 /// TELA PRINCIPAL DO TÉCNICO
@@ -21,12 +31,114 @@ import 'package:basetec_os/funcionalidades/gastos/apresentacao/telas/tela_contro
 class TelaTecnico extends StatelessWidget {
   const TelaTecnico({super.key});
 
+  // ===================================================
+  // RECUPERAR RASTREAMENTO GPS
+  // ===================================================
+  //
+  // Envia ao Supabase os trechos que ficaram pendentes e retoma
+  // a coleta do GPS se o app foi fechado no meio de um deslocamento.
+  // Qualquer falha aqui é apenas registrada e não afeta a tela.
+
+  static Future<void> _recuperarRastreamento() async {
+    try {
+      final rastreamento = RastreamentoDeslocamentoService.instancia;
+
+      await rastreamento.sincronizarPendentes();
+      await rastreamento.retomarSeNecessario();
+    } catch (e) {
+      debugPrint('ERRO AO RECUPERAR RASTREAMENTO: $e');
+    }
+  }
+
+  // ===================================================
+  // ALMOÇO: AVISO DE FIM E RETOMADA DO DESLOCAMENTO
+  // ===================================================
+
+  static void _iniciarAlmoco(BuildContext context) {
+    final monitor = AlmocoMonitor.instancia;
+
+    monitor.aoRetomarOS = (osId, numero) async {
+      if (!context.mounted) return;
+
+      final retomar = await showDialog<bool>(
+        context: context,
+        builder: (c) => AlertDialog(
+          title: const Text('Bom retorno!'),
+          content: Text(
+            'A OS ${numero ?? osId} voltou para "pendente" quando você '
+            'foi almoçar. Quer retomar o deslocamento para ela agora?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c, false),
+              child: const Text('Depois'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, true),
+              child: const Text('Abrir a OS'),
+            ),
+          ],
+        ),
+      );
+
+      if (retomar != true || !context.mounted) return;
+
+      try {
+        final os = await Supabase.instance.client
+            .from('ordens_servico')
+            .select()
+            .eq('id', osId)
+            .maybeSingle();
+
+        if (os == null || !context.mounted) return;
+
+        await Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) =>
+                TecnicoOSDetalhesAoVivo(os: Map<String, dynamic>.from(os)),
+          ),
+        );
+      } catch (e) {
+        debugPrint('ALMOÇO: não foi possível abrir a OS $osId: $e');
+      }
+    };
+
+    monitor.iniciar();
+  }
+
   @override
   Widget build(BuildContext context) {
     return ChangeNotifierProvider(
       create: (_) {
+        // Carrega as regras de rota da empresa (custo do km, etc.).
+        ConfigRotaEmpresa.carregar();
         final controller = TecnicoController();
         controller.inicializar();
+
+        // Não bloqueia a abertura da tela.
+        _recuperarRastreamento();
+
+        // Caixas de aviso quando a base mexer nas OS do técnico.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) PainelAvisosOS.instalar(context);
+        });
+
+        // Ajustes e avisos são de cada usuário (técnico A não vê os do B).
+        AvisoSonoro.definirUsuario(
+          Supabase.instance.client.auth.currentUser?.id,
+        );
+
+        // Se já deu permissão antes, mantém este aparelho cadastrado no push.
+        PushNotificacoes.sincronizarSePermitido();
+
+        // Almoço: vigia o fim do intervalo (aviso em volume máximo).
+        _iniciarAlmoco(context);
+
+        // APK Android: avisa quando existe versão nova (a web se atualiza sozinha).
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (context.mounted) AtualizacaoApp.verificar(context);
+        });
+
         return controller;
       },
       child: const _TelaTecnicoBody(),
@@ -34,8 +146,19 @@ class TelaTecnico extends StatelessWidget {
   }
 }
 
-class _TelaTecnicoBody extends StatelessWidget {
+class _TelaTecnicoBody extends StatefulWidget {
   const _TelaTecnicoBody();
+
+  @override
+  State<_TelaTecnicoBody> createState() => _TelaTecnicoBodyState();
+}
+
+class _TelaTecnicoBodyState extends State<_TelaTecnicoBody> {
+  final _chaveAgenda = GlobalKey();
+
+  void _abrir(Widget tela) {
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => tela));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -125,9 +248,28 @@ class _TelaTecnicoBody extends StatelessWidget {
     // TELA PRINCIPAL
     // ===================================================
 
+    final doDia = osDoDia(controller.osList, controller.selectedDate);
+    // Na ordem da rota, igual à lista de cartões logo abaixo.
+    int parada(Map<String, dynamic> o) =>
+        int.tryParse('${o['ordem_rota'] ?? ''}') ?? 9999;
+    final pendentes = doDia.where((o) => !osConcluida(o)).toList()
+      ..sort((a, b) {
+        final p = parada(a).compareTo(parada(b));
+        return p != 0
+            ? p
+            : '${a['janela_inicio_agendada']}'
+                .compareTo('${b['janela_inicio_agendada']}');
+      });
+    final proxima = pendentes.isEmpty
+        ? null
+        : (pendentes.firstWhere(osEmServico, orElse: () => pendentes.first));
+    final nomeTecnico = controller.dadosTecnico?['nome']?.toString() ?? '';
+
     return Scaffold(
       backgroundColor: AppCores.fundoEscuro,
-      drawer: const DrawerTecnico(),
+      drawer: DrawerTecnico(
+        nomeTecnico: controller.dadosTecnico?['nome']?.toString() ?? 'Técnico',
+      ),
 
       // ===================================================
       // APP BAR
@@ -160,11 +302,8 @@ class _TelaTecnicoBody extends StatelessWidget {
         ),
 
         actions: [
-          // =================================================
-          // CONTROLE DE GASTOS
-          // =================================================
-
-          TextButton.icon(
+          IconButton(
+            tooltip: 'Controle de gastos',
             onPressed: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
@@ -175,39 +314,24 @@ class _TelaTecnicoBody extends StatelessWidget {
             icon: const Icon(
               Icons.account_balance_wallet_outlined,
               color: AppCores.textoBranco,
-              size: 22,
-            ),
-            label: const Text(
-              'Gastos',
-              style: TextStyle(
-                color: AppCores.textoBranco,
-                fontWeight: FontWeight.w600,
-              ),
             ),
           ),
-
-          // =================================================
-          // NOTIFICAÇÕES
-          // =================================================
-
-          IconButton(
-            tooltip: 'Notificações',
-            onPressed: () {},
-            icon: const Icon(
-              Icons.notifications_none,
-              color: AppCores.textoBranco,
-            ),
-          ),
-
-          // =================================================
-          // PERFIL
-          // =================================================
-
-          const Padding(
-            padding: EdgeInsets.only(right: 12),
+          Padding(
+            padding: const EdgeInsets.only(right: 12, left: 4),
             child: CircleAvatar(
               radius: 16,
-              child: Icon(Icons.person),
+              backgroundColor: AppCores.secundaria,
+              child: Text(
+                (controller.dadosTecnico?['nome']?.toString() ?? 'T')
+                    .trim()
+                    .padRight(1)[0]
+                    .toUpperCase(),
+                style: const TextStyle(
+                  color: AppCores.textoBranco,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 14,
+                ),
+              ),
             ),
           ),
         ],
@@ -222,33 +346,83 @@ class _TelaTecnicoBody extends StatelessWidget {
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.all(16),
-          child: Column(
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 720),
+              child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const TecnicoHeaderCard(),
+              const BannerAvisoSonoro(),
 
-              const SizedBox(height: 20),
+              const CardAlmocoTecnico(),
 
-              const TecnicoAtalhosWidget(),
+              SaudacaoTecnico(nome: nomeTecnico),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
 
+              IndicadoresDoDia(
+                km: controller.kmEstimadosDia,
+                minutos: controller.minutosEstimadosDia,
+                atendimentos: doDia.length,
+                emServico: doDia.where(osEmServico).length,
+                concluidos: doDia
+                    .where((o) => osConcluida(o) &&
+                        (o['status'] ?? '').toString().toUpperCase().startsWith('CONCLU'))
+                    .length,
+              ),
+
+              const SizedBox(height: 12),
+
+              Theme(
+                data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+                  title: const Text(
+                    'Detalhes da rota do dia',
+                    style: TextStyle(color: AppCores.textoSecundario, fontSize: 14),
+                  ),
+                  iconColor: AppCores.textoSecundario,
+                  collapsedIconColor: AppCores.textoSecundario,
+                  children: [
               TecnicoResumoRotaCard(
                 totalAtendimentos: controller.totalAtendimentosDia,
                 minutosEstimados: controller.minutosEstimadosDia,
                 kmEstimados: controller.kmEstimadosDia,
                 rotaOtimizada: controller.rotaOtimizada,
+                minutosDeslocamentoEstimado: controller.tempoDeslocamentoDia,
+                minutosServico: controller.tempoServicoDia,
+                kmRodado: controller.kmRodadoDia,
+                kmEstimadoNoRealizado: controller.kmEstimadoNoRealizadoDia,
+                trechosSemRotaReal: controller.trechosSemRotaRealDia,
+                minutosDeslocados: controller.minutosDeslocadosDia,
+                emDeslocamento: controller.deslocamentoEmAndamento,
+                valorPorKm: ConfigRotaEmpresa.atual.valorKm,
+              ),
+                  ],
+                ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 8),
 
-              TecnicoAgendaCard(
+              KeyedSubtree(
+                key: _chaveAgenda,
+                child: TecnicoAgendaCard(
                 selectedDate: controller.selectedDate,
                 dataCadastro: controller.dataCadastro ?? DateTime.now(),
                 onDateSelected: controller.alterarData,
+                ),
               ),
 
-              const SizedBox(height: 20),
+              const SizedBox(height: 14),
+
+              // Com uma OS só, o cartão logo abaixo já mostra tudo.
+              if (pendentes.length > 1) ...[
+                ProximoAtendimento(
+                  os: proxima,
+                  aoAbrir: (os) => _abrir(TecnicoOSDetalhesAoVivo(os: os)),
+                ),
+                const SizedBox(height: 14),
+              ],
 
               TecnicoOSCard(
                 selectedDate: controller.selectedDate,
@@ -286,6 +460,8 @@ class _TelaTecnicoBody extends StatelessWidget {
                   ),
                 ),
             ],
+          ),
+            ),
           ),
         ),
       ),

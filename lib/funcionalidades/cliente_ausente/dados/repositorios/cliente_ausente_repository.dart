@@ -1,3 +1,8 @@
+// lib/funcionalidades/cliente_ausente/dados/repositorios/cliente_ausente_repository.dart
+
+import 'dart:typed_data';
+
+import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -5,6 +10,8 @@ import '../../dominio/modelos/cliente_ausente_model.dart';
 
 class ClienteAusenteRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
+
+  static const _bucket = 'cliente-ausente';
 
   // =====================================================
   // SALVAR REGISTRO
@@ -15,37 +22,36 @@ class ClienteAusenteRepository {
   }
 
   // =====================================================
-  // UPLOAD FOTO RESIDÊNCIA
+  // UPLOAD DE FOTO
   // =====================================================
 
-  Future<String> uploadFotoResidencia({
+  /// [nome] separa as fotos da mesma OS ("local", "casa").
+  Future<String> uploadFoto({
     required String ordemServicoId,
     required XFile foto,
+    required String nome,
   }) async {
     final bytes = await foto.readAsBytes();
 
-    final nomeArquivo =
-        'OS_$ordemServicoId/'
-        'foto_${DateTime.now().millisecondsSinceEpoch}.jpg';
+    final arquivo =
+        'OS_$ordemServicoId/${nome}_${DateTime.now().millisecondsSinceEpoch}.jpg';
 
-    try {
-      await _supabase.storage
-          .from('cliente-ausente')
-          .uploadBinary(
-            nomeArquivo,
-            bytes,
-            fileOptions: const FileOptions(upsert: true),
-          );
-    } catch (e) {
-      print('ERRO STORAGE => $e');
-      rethrow;
-    }
+    await _supabase.storage
+        .from(_bucket)
+        .uploadBinary(
+          arquivo,
+          bytes,
+          fileOptions: const FileOptions(
+            upsert: true,
+            contentType: 'image/jpeg',
+          ),
+        );
 
-    return _supabase.storage.from('cliente-ausente').getPublicUrl(nomeArquivo);
+    return _supabase.storage.from(_bucket).getPublicUrl(arquivo);
   }
 
   // =====================================================
-  // ATUALIZAR STATUS DA OS
+  // STATUS DA OS
   // =====================================================
 
   Future<void> atualizarStatusOS({required String ordemServicoId}) async {
@@ -56,22 +62,26 @@ class ClienteAusenteRepository {
   }
 
   // =====================================================
-  // REGISTRAR HISTÓRICO
+  // HISTÓRICO
   // =====================================================
 
   Future<void> registrarHistorico({
     required String ordemServicoId,
     required String descricao,
   }) async {
-    await _supabase.from('historico_os').insert({
-      'ordem_servico_id': ordemServicoId,
-      'descricao': descricao,
-      'criado_em': DateTime.now().toIso8601String(),
-    });
+    try {
+      await _supabase.from('historico_os').insert({
+        'ordem_servico_id': ordemServicoId,
+        'descricao': descricao,
+        'criado_em': DateTime.now().toIso8601String(),
+      });
+    } catch (_) {
+      // O histórico é complemento: a visita já ficou registrada.
+    }
   }
 
   // =====================================================
-  // BUSCAR EMPRESA
+  // EMPRESA
   // =====================================================
 
   Future<Map<String, dynamic>> buscarEmpresa(String empresaId) async {
@@ -81,10 +91,6 @@ class ClienteAusenteRepository {
         .eq('id', empresaId)
         .single();
   }
-
-  // =====================================================
-  // BUSCAR EMPRESA DA OS
-  // =====================================================
 
   Future<Map<String, dynamic>> buscarEmpresaDaOS(String ordemServicoId) async {
     final os = await _supabase
@@ -103,7 +109,7 @@ class ClienteAusenteRepository {
   }
 
   // =====================================================
-  // REGISTRAR CLIENTE AUSENTE COMPLETO
+  // REGISTRO COMPLETO
   // =====================================================
 
   Future<void> registrarClienteAusente({
@@ -116,7 +122,51 @@ class ClienteAusenteRepository {
 
     await registrarHistorico(
       ordemServicoId: ordemServicoId,
-      descricao: 'Cliente ausente registrado pelo técnico.',
+      descricao: '${model.motivo.rotulo} registrado pelo técnico.',
     );
+  }
+
+  // =====================================================
+  // PARA O PDF
+  // =====================================================
+
+  /// Último registro de visita sem atendimento da OS (null se não houver).
+  Future<ClienteAusenteModel?> buscarUltimo(dynamic ordemServicoId) async {
+    final r = await _supabase
+        .from('cliente_ausente')
+        .select()
+        .eq('ordem_servico_id', ordemServicoId.toString())
+        .order('criado_em', ascending: false)
+        .limit(1)
+        .maybeSingle();
+
+    return r == null ? null : ClienteAusenteModel.fromMap(r);
+  }
+
+  /// Baixa a foto para o PDF. Funciona com bucket público ou privado.
+  Future<Uint8List?> baixarFoto(String? url) async {
+    final valor = (url ?? '').trim();
+    if (valor.isEmpty || valor == 'null') return null;
+
+    try {
+      final r = await http.get(Uri.parse(valor));
+      if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) return r.bodyBytes;
+    } catch (_) {}
+
+    // Bucket privado: pede um link temporário pelo caminho do arquivo.
+    try {
+      final marca = '/$_bucket/';
+      final i = valor.indexOf(marca);
+      if (i < 0) return null;
+
+      final caminho = valor.substring(i + marca.length).split('?').first;
+      final assinada =
+          await _supabase.storage.from(_bucket).createSignedUrl(caminho, 120);
+
+      final r = await http.get(Uri.parse(assinada));
+      if (r.statusCode == 200 && r.bodyBytes.isNotEmpty) return r.bodyBytes;
+    } catch (_) {}
+
+    return null;
   }
 }

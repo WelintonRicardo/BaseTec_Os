@@ -43,8 +43,15 @@ class CronometroAtendimentoService extends ChangeNotifier {
 
     if (cronometroSalvo is Map) {
       _restaurar(Map<String, dynamic>.from(cronometroSalvo));
-    } else {
-      _criarCronometroInicial();
+    }
+
+    // Sem cronômetro salvo, ou salvo na regra antiga (que começava só no
+    // horário previsto da rota): conta a partir do início real.
+    final comecaNoFuturo =
+        inicioCronometro?.isAfter(DateTime.now()) ?? true;
+
+    if (cronometroSalvo is! Map || (!finalizado && comecaNoFuturo)) {
+      _criarCronometroInicial(_lerData(dados?['inicio_execucao']));
       await _salvar();
     }
 
@@ -56,21 +63,14 @@ class CronometroAtendimentoService extends ChangeNotifier {
   // CRIAR CRONÔMETRO INICIAL
   // =========================================================
 
-  void _criarCronometroInicial() {
+  void _criarCronometroInicial(DateTime? inicioReal) {
     final agora = DateTime.now();
 
-    previsaoChegada = _lerData(ordemServico['previsao_chegada']);
+    previsaoChegada = _lerData(ordemServico['previsao_chegada']) ?? agora;
 
-    inicioCronometro = _lerData(
-      ordemServico['inicio_cronometro'],
-    );
-
-    // Caso a OS não tenha passado pelo planejamento de rota.
-    previsaoChegada ??= agora;
-
-    inicioCronometro ??= previsaoChegada!.add(
-      const Duration(minutes: 10),
-    );
+    // O tempo conta de quando o técnico tocou em "Iniciar execução".
+    inicioCronometro =
+        inicioReal == null || inicioReal.isAfter(agora) ? agora : inicioReal;
 
     duracaoInicialMinutos = _obterDuracaoServico();
 

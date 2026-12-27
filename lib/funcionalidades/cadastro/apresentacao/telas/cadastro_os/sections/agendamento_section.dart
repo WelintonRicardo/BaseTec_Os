@@ -42,7 +42,7 @@ class AgendamentoSection extends StatelessWidget {
 
                   if (data != null) {
                     controller.dataAgendamento = data;
-                    controller.notifyListeners();
+                    controller.atualizar();
                   }
                 },
               ),
@@ -65,7 +65,7 @@ class AgendamentoSection extends StatelessWidget {
 
                   if (hora != null) {
                     controller.horaInicio = hora;
-                    controller.notifyListeners();
+                    controller.atualizar();
                   }
                 },
               ),
@@ -89,7 +89,7 @@ class AgendamentoSection extends StatelessWidget {
 
             if (hora != null) {
               controller.horaFim = hora;
-              controller.notifyListeners();
+              controller.atualizar();
             }
           },
         ),

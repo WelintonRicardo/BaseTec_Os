@@ -6,11 +6,17 @@ class CardResumo extends StatefulWidget {
   final String valor;
   final Color cor;
 
+  /// Quando informado, o card vira clicável.
+  final VoidCallback? aoTocar;
+  final String? dica;
+
   const CardResumo({
     super.key,
     required this.titulo,
     required this.valor,
     required this.cor,
+    this.aoTocar,
+    this.dica,
   });
 
   @override
@@ -25,7 +31,13 @@ class _CardResumoState extends State<CardResumo> {
     return MouseRegion(
       onEnter: (_) => setState(() => isHover = true),
       onExit: (_) => setState(() => isHover = false),
-      child: AnimatedContainer(
+      cursor: widget.aoTocar != null
+          ? SystemMouseCursors.click
+          : MouseCursor.defer,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: widget.aoTocar,
+        child: AnimatedContainer(
         duration: const Duration(milliseconds: 250),
         curve: Curves.easeInOut,
         padding: const EdgeInsets.all(20),
@@ -123,7 +135,7 @@ class _CardResumoState extends State<CardResumo> {
                       borderRadius: BorderRadius.circular(30),
                     ),
                     child: Text(
-                      'Este mês',
+                      widget.dica ?? 'Este mês',
                       style: TextStyle(
                         color: widget.cor.withOpacity(0.9),
                         fontSize: 12,
@@ -135,6 +147,7 @@ class _CardResumoState extends State<CardResumo> {
               ),
             ),
           ],
+        ),
         ),
       ),
     );

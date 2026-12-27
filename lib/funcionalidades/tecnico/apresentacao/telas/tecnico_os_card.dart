@@ -1,6 +1,10 @@
+import '../../../../compartilhado/utils/dados_servico_os.dart';
+import 'package:basetec_os/compartilhado/regras/status_os_empresa.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../compartilhado/tema_cores.dart';
+import '../../../../compartilhado/whatsapp/whatsapp_cliente.dart';
+import '../../../rota/planejamento/planejador_rota_service.dart';
 import 'tecnico_os_detalhes.dart';
 
 class TecnicoOSCard extends StatelessWidget {
@@ -73,7 +77,68 @@ class TecnicoOSCard extends StatelessWidget {
         .replaceAll(' ', '_');
   }
 
+  bool _ehImprocedente(String status) =>
+      _normalizarStatus(status).contains('improcedente');
+
+  /// OS encerradas (concluída, aguardando peça, cliente ausente, retorno
+  /// improcedente, cancelada): vão para o fim da lista, em card resumido.
+  bool _ehFinalizada(Map<String, dynamic> os) {
+    final status = os['status']?.toString() ?? '';
+
+    if (_ehImprocedente(status)) return true;
+
+    switch (_normalizarStatus(status)) {
+      case 'concluido':
+      case 'concluida':
+      case 'finalizado':
+      case 'finalizada':
+      case 'aguardando_peca':
+      case 'aguardando_peça':
+      case 'cliente_ausente':
+      case 'cancelada':
+      case 'cancelado':
+        return true;
+      default:
+        return false;
+    }
+  }
+
+  /// Mantém as OS da mesma pessoa uma abaixo da outra.
+  List<Map<String, dynamic>> _agruparPorCliente(
+    List<Map<String, dynamic>> lista,
+  ) {
+    final resultado = <Map<String, dynamic>>[];
+    final usados = <int>{};
+
+    for (var i = 0; i < lista.length; i++) {
+      if (usados.contains(i)) continue;
+
+      usados.add(i);
+      resultado.add(lista[i]);
+
+      final chave = PlanejadorRotaService.chaveCliente(lista[i]);
+
+      if (chave == null) continue;
+
+      for (var j = i + 1; j < lista.length; j++) {
+        if (usados.contains(j)) continue;
+
+        if (PlanejadorRotaService.chaveCliente(lista[j]) == chave) {
+          usados.add(j);
+          resultado.add(lista[j]);
+        }
+      }
+    }
+
+    return resultado;
+  }
+
   String _nomeStatus(String status) {
+    if (_ehImprocedente(status)) return 'Retorno improcedente';
+
+    final personalizado = StatusOsEmpresa.atual.rotulo(status);
+    if (personalizado != null) return personalizado;
+
     switch (_normalizarStatus(status)) {
       case 'pendente':
         return 'Pendente';
@@ -82,7 +147,9 @@ class TecnicoOSCard extends StatelessWidget {
       case 'em_deslocamento':
         return 'Em deslocamento';
       case 'concluido':
+      case 'concluida':
       case 'finalizado':
+      case 'finalizada':
         return 'Concluído';
       case 'aguardando_peca':
         return 'Aguardando peça';
@@ -101,6 +168,11 @@ class TecnicoOSCard extends StatelessWidget {
   }
 
   Color corStatus(String status) {
+    if (_ehImprocedente(status)) return AppCores.alerta;
+
+    final personalizada = StatusOsEmpresa.atual.cor(status);
+    if (personalizada != null) return personalizada;
+
     switch (_normalizarStatus(status)) {
       case 'pendente':
       case 'garantia':
@@ -112,7 +184,9 @@ class TecnicoOSCard extends StatelessWidget {
         return AppCores.emAndamento;
 
       case 'concluido':
+      case 'concluida':
       case 'finalizado':
+      case 'finalizada':
         return AppCores.concluido;
 
       case 'aguardando_peca':
@@ -133,7 +207,7 @@ class TecnicoOSCard extends StatelessWidget {
   void _abrirDetalhes(BuildContext context, Map<String, dynamic> os) {
     Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => TecnicoOSDetalhes(os: os)),
+      MaterialPageRoute(builder: (_) => TecnicoOSDetalhesAoVivo(os: os)),
     );
   }
 
@@ -358,21 +432,46 @@ class TecnicoOSCard extends StatelessWidget {
       return const SizedBox.shrink();
     }
 
-    final cor = conflito ? AppCores.alerta : AppCores.concluido;
-    final texto = conflito
-        ? 'Conflito de horário'
-        : 'Janela compatível com o cliente';
-    final icone = conflito
-        ? Icons.warning_amber_rounded
-        : Icons.check_circle_outline;
+    if (conflito) {
+      final inicio = os['janela_inicio_agendada'];
+      final fim = os['janela_fim_agendada'];
+      final chegada = _data(os['previsao_chegada']);
+      final limite = _data(fim);
+
+      final combinado = 'O cliente espera você entre ${formatarHorario(inicio)} '
+          'e ${formatarHorario(fim)}';
+
+      if (chegada != null && limite != null && chegada.isAfter(limite)) {
+        return _avisoExpediente(
+          texto: 'Você deve chegar atrasado',
+          descricao: '$combinado, mas a chegada prevista é às '
+              '${formatarHorario(os['previsao_chegada'])}. '
+              'Saia mais cedo ou avise o cliente.',
+          cor: AppCores.alerta,
+          icone: Icons.warning_amber_rounded,
+        );
+      }
+
+      return _avisoExpediente(
+        texto: 'Horário apertado',
+        descricao: '$combinado. Com a rota de hoje pode não dar tempo: '
+            'confirme com a base ou avise o cliente.',
+        cor: AppCores.alerta,
+        icone: Icons.warning_amber_rounded,
+      );
+    }
+
+    const cor = AppCores.concluido;
+    const texto = 'Dentro do horário combinado';
+    const icone = Icons.check_circle_outline;
 
     return Padding(
       padding: const EdgeInsets.only(top: 10),
       child: Row(
         children: [
-          Icon(icone, color: cor, size: 16),
+          const Icon(icone, color: cor, size: 16),
           const SizedBox(width: 6),
-          Expanded(
+          const Expanded(
             child: Text(
               texto,
               style: TextStyle(
@@ -383,6 +482,131 @@ class TecnicoOSCard extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+
+  IconData _iconeStatus(String status) {
+    if (_ehImprocedente(status)) return Icons.block;
+
+    switch (_normalizarStatus(status)) {
+      case 'aguardando_peca':
+      case 'aguardando_peça':
+        return Icons.hourglass_bottom_rounded;
+      case 'cliente_ausente':
+        return Icons.person_off_outlined;
+      case 'cancelada':
+      case 'cancelado':
+        return Icons.cancel_outlined;
+      default:
+        return Icons.check_circle_outline;
+    }
+  }
+
+  Widget _cabecalhoFinalizadas(int quantidade) {
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 10),
+      child: Row(
+        children: [
+          const Icon(
+            Icons.inventory_2_outlined,
+            size: 16,
+            color: AppCores.textoSecundario,
+          ),
+          const SizedBox(width: 8),
+          Text(
+            'Finalizadas ($quantidade)',
+            style: const TextStyle(
+              color: AppCores.textoSecundario,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(child: Divider(color: AppCores.bordaEscura)),
+        ],
+      ),
+    );
+  }
+
+  /// Card enxuto das OS já encerradas.
+  Widget _cardResumido(BuildContext context, Map<String, dynamic> os) {
+    final numeroOS = _primeiroValor(os, [
+      'numero_os',
+      'numero_assistencia',
+      'id',
+    ], padrao: '---');
+
+    final cliente = _primeiroValor(os, [
+      'nome_segurado',
+      'cliente',
+    ], padrao: 'Cliente não informado');
+
+    final cidade = _primeiroValor(os, [
+      'cidade',
+      'cidade_atendimento',
+      'municipio',
+    ]);
+
+    final status = os['status']?.toString() ?? '';
+    final cor = corStatus(status);
+
+    return Card(
+      color: AppCores.fundoEscuro,
+      margin: const EdgeInsets.only(bottom: 8),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: cor.withValues(alpha: 0.30)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: () => _abrirDetalhes(context, os),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          child: Row(
+            children: [
+              Icon(_iconeStatus(status), color: cor, size: 22),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'OS $numeroOS · $cliente',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppCores.textoBranco,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    if (cidade.isNotEmpty) ...[
+                      const SizedBox(height: 2),
+                      Text(
+                        cidade,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: AppCores.textoSecundario,
+                          fontSize: 11,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              _chipStatus(status),
+              const SizedBox(width: 2),
+              const Icon(
+                Icons.chevron_right_rounded,
+                color: AppCores.textoSecundario,
+                size: 20,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -423,6 +647,16 @@ class TecnicoOSCard extends StatelessWidget {
       return horarioA.compareTo(horarioB);
     });
 
+    // Em andamento/pendentes primeiro (mesma pessoa junta); encerradas
+    // vão para o fim, em cards resumidos.
+    final ativas = _agruparPorCliente(
+      osFiltradas.where((os) => !_ehFinalizada(os)).toList(),
+    );
+
+    final finalizadas = _agruparPorCliente(
+      osFiltradas.where(_ehFinalizada).toList(),
+    );
+
     if (osFiltradas.isEmpty) {
       return Container(
         width: double.infinity,
@@ -462,7 +696,8 @@ class TecnicoOSCard extends StatelessWidget {
     }
 
     return Column(
-      children: osFiltradas.map((os) {
+      children: [
+        ...ativas.map((os) {
         final numeroOS = _primeiroValor(os, [
           'numero_os',
           'numero_assistencia',
@@ -479,7 +714,26 @@ class TecnicoOSCard extends StatelessWidget {
         final endereco = _primeiroValor(os, [
           'endereco',
           'rua',
-        ], padrao: 'Endereço não informado');
+        ], padrao: '');
+
+        String parte(String campo) {
+          final v = (os[campo] ?? '').toString().trim();
+          return v == 'null' ? '' : v;
+        }
+
+        // Número e bairro, sem repetir o que já veio no endereço.
+        final enderecoCompleto = endereco.trim().isEmpty
+            ? 'Endereço não informado'
+            : [
+                endereco.trim(),
+                for (final campo in const ['numero', 'complemento', 'bairro'])
+                  if (parte(campo).isNotEmpty &&
+                      !RegExp(
+                        '(^|[\\s,.-])${RegExp.escape(parte(campo))}(\$|[\\s,.-])',
+                        caseSensitive: false,
+                      ).hasMatch(endereco))
+                    parte(campo),
+              ].join(', ');
 
         final cidade = _primeiroValor(os, [
           'cidade',
@@ -487,16 +741,12 @@ class TecnicoOSCard extends StatelessWidget {
           'municipio',
         ], padrao: 'Cidade não informada');
 
-        final servico = _primeiroValor(os, [
-          'solicitacao',
-          'servico_solicitado',
-          'descricao_servico',
-          'servico',
-          'tipo_servico',
-        ], padrao: 'Serviço não informado');
+        final dadosServico = DadosServicoOS.de(os);
 
         // OS após expediente não deve exibir previsão antiga.
         final aposExpediente = os['apos_expediente'] == true;
+
+        final temPrevisao = !aposExpediente && os['previsao_chegada'] != null;
 
         final chegada = aposExpediente
             ? null
@@ -552,11 +802,12 @@ class TecnicoOSCard extends StatelessWidget {
                           ),
                         ),
                         const SizedBox(height: 3),
-                        const Text(
-                          'Chegada',
-                          style: TextStyle(
+                        Text(
+                          temPrevisao ? 'Chegada prevista' : 'Agendado',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
                             color: AppCores.textoSecundario,
-                            fontSize: 9,
+                            fontSize: 10,
                           ),
                         ),
                       ],
@@ -600,9 +851,9 @@ class TecnicoOSCard extends StatelessWidget {
                           children: [
                             Expanded(
                               child: _cardHorario(
-                                titulo: 'Chegada prevista',
-                                valor: chegada,
-                                icone: Icons.location_on_outlined,
+                                titulo: 'Agendado',
+                                valor: os['janela_inicio_agendada'],
+                                icone: Icons.event_rounded,
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -627,15 +878,17 @@ class TecnicoOSCard extends StatelessWidget {
                         _informacaoAtendimento(
                           icone: Icons.location_on_outlined,
                           titulo: 'ENDEREÇO',
-                          descricao: endereco,
+                          descricao: enderecoCompleto,
                         ),
 
-                        const SizedBox(height: 10),
-                        _informacaoAtendimento(
-                          icone: Icons.build_outlined,
-                          titulo: 'SERVIÇO SOLICITADO',
-                          descricao: servico,
-                        ),
+                        for (final b in dadosServico.blocos) ...[
+                          const SizedBox(height: 10),
+                          _informacaoAtendimento(
+                            icone: b.icone,
+                            titulo: b.titulo,
+                            descricao: b.texto,
+                          ),
+                        ],
 
                         if (ordemRota != null || minutosTrecho != null) ...[
                           const SizedBox(height: 12),
@@ -681,6 +934,35 @@ class TecnicoOSCard extends StatelessWidget {
                             ),
                           ),
                         ),
+
+                        // Avisar o cliente pelo WhatsApp do próprio técnico.
+                        if (WhatsappCliente.temTelefone(os)) ...[
+                          const SizedBox(height: 8),
+                          SizedBox(
+                            width: double.infinity,
+                            height: 42,
+                            child: OutlinedButton.icon(
+                              onPressed: () =>
+                                  WhatsappCliente.mostrarOpcoes(context, os),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: const Color(0xFF25D366),
+                                side: const BorderSide(
+                                    color: Color(0xFF25D366)),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                              ),
+                              icon: const Icon(Icons.chat_rounded, size: 17),
+                              label: const Text(
+                                'Avisar cliente no WhatsApp',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -689,7 +971,12 @@ class TecnicoOSCard extends StatelessWidget {
             ),
           ),
         );
-      }).toList(),
+        }),
+        if (finalizadas.isNotEmpty) ...[
+          _cabecalhoFinalizadas(finalizadas.length),
+          ...finalizadas.map((os) => _cardResumido(context, os)),
+        ],
+      ],
     );
   }
 }

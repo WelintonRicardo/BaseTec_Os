@@ -12,6 +12,7 @@ import '../widgets/pesquisa_contas_widget.dart';
 import '../widgets/filtros_frequencia_widget.dart';
 import '../widgets/card_conta_recorrente_widget.dart';
 import '../widgets/card_vencimento_widget.dart';
+import '../utilitarios/formatadores_contas_recorrentes.dart';
 import '../widgets/dialog_registrar_pagamento_widget.dart';
 import '../widgets/dialog_historico_pagamentos_widget.dart';
 import '../widgets/dialog_cadastro_conta_recorrente_widget.dart';
@@ -488,6 +489,12 @@ class _TelaContasRecorrentesState
         return DialogHistoricoPagamentosWidget(
           pagamento: pagamento,
           historico: historico,
+          aoEstornar: (movimentacaoId) {
+            return _controller.estornarPagamento(movimentacaoId);
+          },
+          aoRecarregar: () {
+            return _controller.listarHistorico(pagamento.id!);
+          },
         );
       },
     );
@@ -496,6 +503,123 @@ class _TelaContasRecorrentesState
   // ==========================================================
   // TELA
   // ==========================================================
+
+  // ==========================================================
+  // LISTA AGRUPADA POR SITUAÇÃO (atrasadas, em breve, em dia)
+  // ==========================================================
+
+  Widget _listaAgrupada(List<ContaRecorrenteModel> contas) {
+    final grupos = <int, List<ContaRecorrenteModel>>{1: [], 2: [], 3: []};
+
+    for (final conta in contas) {
+      final p = _controller.prioridadeDaConta(conta);
+
+      (grupos[p] ?? grupos[3]!).add(conta);
+    }
+
+    const titulos = {
+      1: 'Atrasadas',
+      2: 'Vencem em breve',
+      3: 'Em dia',
+    };
+
+    return LayoutBuilder(
+      builder: (context, c) {
+        const espaco = 14.0;
+
+        final colunas = c.maxWidth >= 1100
+            ? 3
+            : c.maxWidth >= 700
+                ? 2
+                : 1;
+
+        final larguraCard = (c.maxWidth - espaco * (colunas - 1)) / colunas;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final p in const [1, 2, 3])
+              if (grupos[p]!.isNotEmpty) ...[
+                _cabecalhoGrupo(titulos[p]!, p, grupos[p]!),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: espaco,
+                  runSpacing: espaco,
+                  children: [
+                    for (final conta in grupos[p]!)
+                      SizedBox(
+                        width: larguraCard,
+                        child: CardContaRecorrenteWidget(
+                          conta: conta,
+                          prioridade: p,
+                          onAbrirVencimentos: () => _abrirVencimentos(conta),
+                          onEditar: () => _abrirEdicao(conta),
+                          onExcluir: () => _confirmarExclusao(conta),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 26),
+              ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _cabecalhoGrupo(
+    String titulo,
+    int prioridade,
+    List<ContaRecorrenteModel> contas,
+  ) {
+    final cor = FormatadoresContasRecorrentes.corPrioridade(prioridade);
+
+    final total = contas.fold<double>(0, (a, c) => a + c.valor);
+
+    return Row(
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: cor, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 10),
+        Text(
+          titulo,
+          style: const TextStyle(
+            color: AppCores.textoBranco,
+            fontSize: 16,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+          decoration: BoxDecoration(
+            color: cor.withValues(alpha: 0.14),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Text(
+            '${contas.length}',
+            style: TextStyle(
+              color: cor,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        const Spacer(),
+        Text(
+          FormatadoresContasRecorrentes.formatarMoeda(total),
+          style: TextStyle(
+            color: cor,
+            fontSize: 14,
+            fontWeight: FontWeight.bold,
+          ),
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -660,22 +784,7 @@ class _TelaContasRecorrentesState
                       ),
                     )
                   else
-                    ...contas.map(
-                      (conta) => CardContaRecorrenteWidget(
-                        conta: conta,
-                        prioridade:
-                            _controller.prioridadeDaConta(conta),
-                        onAbrirVencimentos: () {
-                          _abrirVencimentos(conta);
-                        },
-                        onEditar: () {
-                          _abrirEdicao(conta);
-                        },
-                        onExcluir: () {
-                          _confirmarExclusao(conta);
-                        },
-                      ),
-                    ),
+                    _listaAgrupada(contas),
                 ],
               ),
             ),

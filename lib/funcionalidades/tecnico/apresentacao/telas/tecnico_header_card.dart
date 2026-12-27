@@ -4,6 +4,7 @@ import '../../../../compartilhado/tema_cores.dart';
 import '../../dados/repositorios/tecnico_repository.dart';
 import 'dart:async';
 import '../../../../compartilhado/dados/supabase_notifier.dart';
+import '../../../../compartilhado/utils/filtro_mes.dart';
 
 /// ======================================================
 /// CARD SUPERIOR DO PAINEL DO TÉCNICO
@@ -165,7 +166,17 @@ class _TecnicoHeaderCardState extends State<TecnicoHeaderCard> {
             ),
           ),
 
-          const SizedBox(height: 18),
+          const SizedBox(height: 4),
+
+          Text(
+            'Ordens de serviço de ${nomeDoMes()}',
+            style: const TextStyle(
+              color: AppCores.textoSecundario,
+              fontSize: 12,
+            ),
+          ),
+
+          const SizedBox(height: 14),
 
           Divider(color: Colors.white.withOpacity(0.1), height: 1),
 
@@ -189,7 +200,7 @@ class _TecnicoHeaderCardState extends State<TecnicoHeaderCard> {
 
               _buildStat('Concluídas', concluidos, AppCores.concluido),
 
-              _buildStat('Total de OS', totalMes, AppCores.textoBranco),
+              _buildStat('Total do mês', totalMes, AppCores.textoBranco),
             ],
           ),
         ],

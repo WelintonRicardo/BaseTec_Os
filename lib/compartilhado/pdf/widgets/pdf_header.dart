@@ -16,6 +16,7 @@ class PdfHeader {
     required String status,
     required String tecnico,
     required DateTime data,
+    String subtitulo = 'Relatório técnico de serviço',
     pw.MemoryImage? logo,
     Uint8List? logoBytes,
   }) {
@@ -53,9 +54,11 @@ class PdfHeader {
         crossAxisAlignment: pw.CrossAxisAlignment.center,
         children: [
           // LOGO
+          // Logo se adapta à proporção (não fica espremida num quadrado).
           pw.Container(
-            width: 43,
-            height: 43,
+            width: imagemLogo != null ? null : 43,
+            height: 46,
+            constraints: const pw.BoxConstraints(maxWidth: 130),
             margin: const pw.EdgeInsets.only(right: 10),
             padding: const pw.EdgeInsets.all(3),
             decoration: pw.BoxDecoration(
@@ -63,7 +66,7 @@ class PdfHeader {
               borderRadius: pw.BorderRadius.circular(7),
             ),
             child: imagemLogo != null
-                ? pw.Image(imagemLogo, fit: pw.BoxFit.contain)
+                ? pw.Image(imagemLogo, height: 40, fit: pw.BoxFit.contain)
                 : pw.Center(
                     child: pw.Text(
                       empresa.isNotEmpty ? empresa[0].toUpperCase() : 'E',
@@ -93,7 +96,7 @@ class PdfHeader {
                 ),
                 pw.SizedBox(height: 2),
                 pw.Text(
-                  'Relatório técnico de serviço',
+                  subtitulo,
                   style: pw.TextStyle(
                     fontSize: 8,
                     color: textLight,

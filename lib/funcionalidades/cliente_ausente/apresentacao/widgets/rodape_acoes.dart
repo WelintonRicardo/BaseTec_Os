@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 
-import '../../../../../compartilhado/tema_cores.dart';
+import '../../../../compartilhado/tema_cores.dart';
 
 class RodapeAcoes extends StatelessWidget {
   final bool carregando;
@@ -59,7 +59,7 @@ class RodapeAcoes extends StatelessWidget {
                   : const Icon(Icons.assignment_turned_in, color: Colors.white),
 
               label: Text(
-                carregando ? 'Registrando Ausência...' : 'Registrar Ausência',
+                carregando ? 'Registrando...' : 'Registrar visita',
 
                 style: const TextStyle(
                   color: Colors.white,
@@ -128,7 +128,7 @@ class RodapeAcoes extends StatelessWidget {
 
                 Expanded(
                   child: Text(
-                    'Ao registrar a ausência serão salvos os dados da visita, foto da residência e tentativas de contato.',
+                    'Serão salvos o motivo, as tentativas de contato, as duas fotos e o local da visita. Isso gera o relatório em PDF desta OS.',
 
                     style: TextStyle(color: Colors.white60, fontSize: 12),
                   ),

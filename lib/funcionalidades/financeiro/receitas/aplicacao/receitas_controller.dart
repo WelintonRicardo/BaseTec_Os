@@ -9,6 +9,8 @@ class ReceitasController extends ChangeNotifier {
     : _repository = repository ?? ReceitasRepository() {
     final hoje = DateTime.now();
     dataReferencia = DateTime(hoje.year, hoje.month, 1);
+    dataInicio = DateTime(hoje.year, hoje.month, 1);
+    dataFim = DateTime(hoje.year, hoje.month, hoje.day);
   }
 
   final ReceitasRepository _repository;
@@ -26,11 +28,17 @@ class ReceitasController extends ChangeNotifier {
 
   late DateTime dataReferencia;
 
+  /// Modo 'dia': período livre, de [dataInicio] até [dataFim] (inclusive).
+  late DateTime dataInicio;
+  late DateTime dataFim;
+
   int get anoSelecionado => dataReferencia.year;
 
   int get mesSelecionado => dataReferencia.month;
 
   DateTime get periodoAnterior {
+    if (periodicidade == 'dia') return _intervaloAnterior.ini;
+
     if (periodicidade == 'anual') {
       return DateTime(dataReferencia.year - 1, 1, 1);
     }
@@ -38,7 +46,17 @@ class ReceitasController extends ChangeNotifier {
     return DateTime(dataReferencia.year, dataReferencia.month - 1, 1);
   }
 
+  static String _dma(DateTime d) =>
+      '${d.day.toString().padLeft(2, '0')}/'
+      '${d.month.toString().padLeft(2, '0')}/${d.year}';
+
   String get descricaoPeriodo {
+    if (periodicidade == 'dia') {
+      return dataInicio == dataFim
+          ? _dma(dataInicio)
+          : '${_dma(dataInicio)} a ${_dma(dataFim)}';
+    }
+
     if (periodicidade == 'anual') {
       return dataReferencia.year.toString();
     }
@@ -47,6 +65,15 @@ class ReceitasController extends ChangeNotifier {
   }
 
   String get descricaoPeriodoAnterior {
+    if (periodicidade == 'dia') {
+      final a = _intervaloAnterior;
+      final ultimo = DateTime(a.fim.year, a.fim.month, a.fim.day - 1);
+
+      return a.ini == ultimo
+          ? _dma(a.ini)
+          : '${_dma(a.ini)} a ${_dma(ultimo)}';
+    }
+
     if (periodicidade == 'anual') {
       return periodoAnterior.year.toString();
     }
@@ -123,17 +150,61 @@ class ReceitasController extends ChangeNotifier {
   }
 
   // ==========================================================
-  // VERIFICAR PERÍODO
+  // INTERVALOS DO PERÍODO (início inclusivo, fim exclusivo)
   // ==========================================================
 
-  bool _pertenceAoPeriodo(DateTime? data, DateTime referencia) {
-    if (data == null) return false;
-
+  ({DateTime ini, DateTime fim}) get _intervaloAtual {
     if (periodicidade == 'anual') {
-      return data.year == referencia.year;
+      return (
+        ini: DateTime(dataReferencia.year, 1, 1),
+        fim: DateTime(dataReferencia.year + 1, 1, 1),
+      );
     }
 
-    return data.year == referencia.year && data.month == referencia.month;
+    if (periodicidade == 'dia') {
+      return (
+        ini: DateTime(dataInicio.year, dataInicio.month, dataInicio.day),
+        fim: DateTime(dataFim.year, dataFim.month, dataFim.day + 1),
+      );
+    }
+
+    return (
+      ini: DateTime(dataReferencia.year, dataReferencia.month, 1),
+      fim: DateTime(dataReferencia.year, dataReferencia.month + 1, 1),
+    );
+  }
+
+  /// Período anterior equivalente: mês anterior, ano anterior ou, no modo
+  /// 'dia', o mesmo número de dias imediatamente antes do início.
+  ({DateTime ini, DateTime fim}) get _intervaloAnterior {
+    final atual = _intervaloAtual;
+
+    if (periodicidade == 'anual') {
+      return (
+        ini: DateTime(atual.ini.year - 1, 1, 1),
+        fim: DateTime(atual.ini.year, 1, 1),
+      );
+    }
+
+    if (periodicidade == 'dia') {
+      final dias = atual.fim.difference(atual.ini).inDays;
+
+      return (
+        ini: DateTime(atual.ini.year, atual.ini.month, atual.ini.day - dias),
+        fim: atual.ini,
+      );
+    }
+
+    return (
+      ini: DateTime(atual.ini.year, atual.ini.month - 1, 1),
+      fim: atual.ini,
+    );
+  }
+
+  bool _entre(DateTime? data, ({DateTime ini, DateTime fim}) intervalo) {
+    if (data == null) return false;
+
+    return !data.isBefore(intervalo.ini) && data.isBefore(intervalo.fim);
   }
 
   // ==========================================================
@@ -197,6 +268,31 @@ class ReceitasController extends ChangeNotifier {
   }
 
   // ==========================================================
+  // PERÍODO LIVRE (DE X DATA A X DATA)
+  // ==========================================================
+
+  void selecionarIntervalo({required DateTime inicio, required DateTime fim}) {
+    var i = DateTime(inicio.year, inicio.month, inicio.day);
+    var f = DateTime(fim.year, fim.month, fim.day);
+
+    if (f.isBefore(i)) {
+      final troca = i;
+      i = f;
+      f = troca;
+    }
+
+    periodicidade = 'dia';
+    dataInicio = i;
+    dataFim = f;
+    dataReferencia = DateTime(i.year, i.month, 1);
+
+    if (_dadosCarregados) {
+      _recalcularIndicadores();
+      notifyListeners();
+    }
+  }
+
+  // ==========================================================
   // CARREGAR RECEITAS
   // ==========================================================
 
@@ -236,7 +332,8 @@ class ReceitasController extends ChangeNotifier {
 
   void _recalcularIndicadores() {
     final referenciaAtual = dataReferencia;
-    final referenciaAnterior = periodoAnterior;
+    final intervaloAtual = _intervaloAtual;
+    final intervaloAnterior = _intervaloAnterior;
 
     // ========================================================
     // ACUMULADORES DE FATURAMENTO
@@ -293,7 +390,7 @@ class ReceitasController extends ChangeNotifier {
         faturamentoAnual += valor;
       }
 
-      if (_pertenceAoPeriodo(dataConclusao, referenciaAtual)) {
+      if (_entre(dataConclusao, intervaloAtual)) {
         faturamentoPeriodo += valor;
         quantidadeOSPeriodo++;
 
@@ -310,7 +407,7 @@ class ReceitasController extends ChangeNotifier {
         // Quilometragem do período.
         // Não utilizar km_acumulado.
         tecnico.kmRodados += _valor(os['km_trecho']);
-      } else if (_pertenceAoPeriodo(dataConclusao, referenciaAnterior)) {
+      } else if (_entre(dataConclusao, intervaloAnterior)) {
         faturamentoAnterior += valor;
         quantidadeOSAnterior++;
       }
@@ -331,7 +428,7 @@ class ReceitasController extends ChangeNotifier {
         recebimentosAnuais += valor;
       }
 
-      if (_pertenceAoPeriodo(dataRecebimento, referenciaAtual)) {
+      if (_entre(dataRecebimento, intervaloAtual)) {
         recebimentosPeriodo += valor;
         quantidadeRecebidaPeriodo++;
 
@@ -344,7 +441,7 @@ class ReceitasController extends ChangeNotifier {
         tecnico.deslocamentoRecebido += _valor(os['valor_deslocamento']);
 
         tecnico.quantidadeOSRecebidas++;
-      } else if (_pertenceAoPeriodo(dataRecebimento, referenciaAnterior)) {
+      } else if (_entre(dataRecebimento, intervaloAnterior)) {
         recebimentosAnterior += valor;
         quantidadeRecebidaAnterior++;
       }
@@ -365,7 +462,7 @@ class ReceitasController extends ChangeNotifier {
     for (final lancamento in _receitasManuais) {
       final dataLancamento = _converterData(lancamento['data_lancamento']);
 
-      if (!_pertenceAoPeriodo(dataLancamento, referenciaAtual)) {
+      if (!_entre(dataLancamento, intervaloAtual)) {
         continue;
       }
 

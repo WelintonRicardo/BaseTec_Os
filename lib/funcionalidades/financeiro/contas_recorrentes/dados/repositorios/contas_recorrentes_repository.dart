@@ -1,6 +1,7 @@
 
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../../aplicacao/regras_financeiras.dart';
 import '../modelos/conta_recorrente_model.dart';
 import '../modelos/pagamento_recorrente_model.dart';
 
@@ -27,6 +28,88 @@ class ContasRecorrentesRepository {
   // ==========================================================
   // EMPRESA
   // ==========================================================
+
+  // ==========================================================
+  // PRÓXIMAS CONTAS (painel do Financeiro)
+  // Contas recorrentes ainda não pagas, vencidas ou a vencer
+  // nos próximos [dias] dias.
+  // ==========================================================
+
+  Future<List<Map<String, dynamic>>> listarProximasContas({
+    int dias = 30,
+    int limite = 6,
+  }) async {
+    final empresaId = await obterEmpresaId();
+
+    final hoje = DateTime.now();
+    final inicioHoje = DateTime(hoje.year, hoje.month, hoje.day);
+    final limiteData = inicioHoje.add(Duration(days: dias));
+
+    String iso(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-'
+        '${d.month.toString().padLeft(2, '0')}-'
+        '${d.day.toString().padLeft(2, '0')}';
+
+    final pagamentos = await _supabase
+        .from('contas_recorrentes_pagamentos')
+        .select(
+          'conta_recorrente_id, data_vencimento, valor_previsto, valor_pago, status',
+        )
+        .eq('empresa_id', empresaId)
+        .neq('status', 'pago')
+        .neq('status', 'cancelado')
+        .lte('data_vencimento', iso(limiteData))
+        .order('data_vencimento', ascending: true)
+        .limit(limite);
+
+    final linhas = List<Map<String, dynamic>>.from(pagamentos as List);
+
+    if (linhas.isEmpty) return [];
+
+    final ids = linhas
+        .map((l) => l['conta_recorrente_id']?.toString())
+        .whereType<String>()
+        .toSet()
+        .toList();
+
+    final contas = await _supabase
+        .from('contas_recorrentes')
+        .select('id, nome')
+        .inFilter('id', ids);
+
+    final nomes = <String, String>{
+      for (final c in contas as List)
+        c['id'].toString(): (c['nome'] ?? 'Conta').toString(),
+    };
+
+    final regras = await RegrasFinanceirasRepositorio.obterOuPadrao();
+
+    return linhas.map((l) {
+      final venc = DateTime.parse(l['data_vencimento'].toString());
+
+      final previsto = (l['valor_previsto'] as num?)?.toDouble() ?? 0;
+      final pago = (l['valor_pago'] as num?)?.toDouble() ?? 0;
+
+      final restante = previsto - pago;
+      final base = restante > 0 ? restante : previsto;
+
+      // Conta vencida: soma multa e juros definidos nas configurações.
+      final diasAtraso =
+          inicioHoje.difference(DateTime(venc.year, venc.month, venc.day)).inDays;
+
+      final comEncargos = regras.valorComEncargos(base, diasAtraso);
+
+      return <String, dynamic>{
+        'descricao': nomes[l['conta_recorrente_id'].toString()] ?? 'Conta',
+        'valor': comEncargos,
+        'encargos': comEncargos - base,
+        'data': '${venc.day.toString().padLeft(2, '0')}/'
+            '${venc.month.toString().padLeft(2, '0')}/${venc.year}',
+        'atrasada': DateTime(venc.year, venc.month, venc.day)
+            .isBefore(inicioHoje),
+      };
+    }).toList();
+  }
 
   Future<String> obterEmpresaId() async {
     final usuario = _supabase.auth.currentUser;
@@ -290,6 +373,19 @@ class ContasRecorrentesRepository {
         'p_valor': valor,
         'p_forma_pagamento': formaPagamento,
         'p_observacoes': observacoes,
+      },
+    );
+  }
+
+  // ==========================================================
+  // ESTORNAR (DESFAZER) PAGAMENTO REGISTRADO POR ENGANO
+  // ==========================================================
+
+  Future<void> estornarPagamento(String movimentacaoId) async {
+    await _supabase.rpc(
+      'estornar_pagamento_conta_recorrente',
+      params: {
+        'p_movimentacao_id': movimentacaoId,
       },
     );
   }

@@ -1,12 +1,14 @@
-
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import '../config_rotas.dart';
 
 class RastreamentoDeslocamentoService {
   RastreamentoDeslocamentoService._();
@@ -16,6 +18,18 @@ class RastreamentoDeslocamentoService {
 
   static const String _chaveEstado = 'basetec_rastreamento_deslocamento';
   static const String _chaveFila = 'basetec_deslocamentos_pendentes';
+
+  // Posições com precisão pior que este valor (em metros) são ignoradas.
+  // Era 35. Em área urbana e dentro de veículo o GPS costuma ficar entre
+  // 15 e 50 m, e com 35 muitas leituras eram descartadas (km = 0).
+  // Vem de Configurações > Rastreamento por GPS (padrão 50).
+  static double _precisaoMaximaMetros = 50;
+
+  // Envia o km parcial ao Supabase enquanto o técnico se desloca.
+  // Se algo falhar no fechamento, o servidor ainda terá o km parcial.
+  // Para desligar, troque para false.
+  static const bool _checkpointRemotoAtivo = true;
+  static Duration _intervaloCheckpoint = const Duration(seconds: 60);
 
   final SupabaseClient _supabase = Supabase.instance.client;
 
@@ -35,6 +49,25 @@ class RastreamentoDeslocamentoService {
   bool _finalizando = false;
   bool _interrompendoPorStatusOS = false;
   bool _processandoPosicao = false;
+  bool _sincronizando = false;
+  bool _enviandoCheckpoint = false;
+
+  DateTime? _ultimoCheckpoint;
+
+  // Chegada ao cliente (Configurações > Deslocamentos).
+  double? _destinoLat;
+  double? _destinoLng;
+  bool _chegadaDetectada = false;
+  int _leiturasNoLocal = 0;
+  void Function()? _aoChegar;
+
+  // Contadores de diagnóstico (não são gravados no banco).
+  int _posicoesRecebidas = 0;
+  int _posicoesAceitas = 0;
+  int _descartadasPrecisao = 0;
+  int _descartadasDistancia = 0;
+  int _descartadasVelocidade = 0;
+  int _descartadasOcupado = 0;
 
   double get kmPercorrido => _kmPercorrido;
 
@@ -55,6 +88,82 @@ class RastreamentoDeslocamentoService {
   // =====================================================
   // PERMISSÕES GPS
   // =====================================================
+
+  /// Aplica a precisão máxima e o intervalo de checkpoint da empresa.
+  Future<void> _carregarConfigGps() async {
+    final c = await ConfigRotaEmpresa.carregar();
+
+    _precisaoMaximaMetros = c.precisaoMaximaM.toDouble();
+    _intervaloCheckpoint = Duration(seconds: c.intervaloCheckpointS);
+  }
+
+  /// Informa onde fica o cliente para detectar a chegada.
+  /// Dentro do raio configurado, avisa o técnico e, se a empresa ativou
+  /// "Encerrar ao chegar", fecha o trecho (o km já fica salvo).
+  Future<void> definirDestino({
+    required double latitude,
+    required double longitude,
+    void Function()? aoChegar,
+  }) async {
+    await ConfigRotaEmpresa.carregar();
+
+    _destinoLat = latitude;
+    _destinoLng = longitude;
+    _aoChegar = aoChegar;
+    _chegadaDetectada = false;
+    _leiturasNoLocal = 0;
+  }
+
+  /// Exige 2 leituras seguidas dentro do raio e com o veículo quase parado,
+  /// para não encerrar só por passar perto do endereço.
+  void _verificarChegada(Position posicao) {
+    final lat = _destinoLat;
+    final lng = _destinoLng;
+
+    if (lat == null || lng == null || _chegadaDetectada || _osId == null) {
+      return;
+    }
+
+    final cfg = ConfigRotaEmpresa.atual;
+
+    final distancia = Geolocator.distanceBetween(
+      posicao.latitude,
+      posicao.longitude,
+      lat,
+      lng,
+    );
+
+    final parado =
+        !posicao.speed.isFinite || posicao.speed < 0 || posicao.speed <= 2.0;
+
+    if (distancia <= cfg.raioChegadaM && parado) {
+      _leiturasNoLocal++;
+    } else {
+      _leiturasNoLocal = 0;
+    }
+
+    if (_leiturasNoLocal < 2) return;
+
+    _chegadaDetectada = true;
+
+    debugPrint('CHEGADA AO CLIENTE DETECTADA (OS $_osId).');
+
+    try {
+      _aoChegar?.call();
+    } catch (_) {}
+
+    if (cfg.encerrarAoChegar) {
+      unawaited(_finalizarPorChegada());
+    }
+  }
+
+  Future<void> _finalizarPorChegada() async {
+    try {
+      await _finalizarLocalmente(tentarSincronizar: true);
+    } catch (e) {
+      debugPrint('NÃO FOI POSSÍVEL ENCERRAR AO CHEGAR: $e');
+    }
+  }
 
   Future<void> prepararPermissoes() async {
     if (!kIsWeb) {
@@ -112,6 +221,18 @@ class RastreamentoDeslocamentoService {
         'A localização em segundo plano ainda não está autorizada.',
       );
     }
+
+    // Android 13+: a notificação do serviço em primeiro plano precisa
+    // de permissão. Não bloqueia o rastreamento se for negada.
+    try {
+      final notificacao = await Permission.notification.status;
+
+      if (!notificacao.isGranted) {
+        await Permission.notification.request();
+      }
+    } catch (e) {
+      debugPrint('NÃO FOI POSSÍVEL SOLICITAR NOTIFICAÇÕES: $e');
+    }
   }
 
   // =====================================================
@@ -135,6 +256,9 @@ class RastreamentoDeslocamentoService {
             ),
             callback: (payload) {
               final statusNovo = payload.newRecord['status']?.toString();
+
+              // Atualizações sem informação de status não interrompem.
+              if (statusNovo == null) return;
 
               final statusNormalizado = _normalizarStatus(statusNovo);
 
@@ -168,6 +292,8 @@ class RastreamentoDeslocamentoService {
 
       final statusAtual = _normalizarStatus(registro['status']?.toString());
 
+      debugPrint('STATUS ATUAL DA OS $osId AO INICIAR A ESCUTA: $statusAtual');
+
       if (statusAtual != 'em_deslocamento') {
         await _interromperPorAlteracaoStatus(osId: osId);
       }
@@ -196,7 +322,14 @@ class RastreamentoDeslocamentoService {
   // =====================================================
 
   Future<void> _processarPosicao(Position posicao) async {
-    if (!_ativo || _finalizando || _processandoPosicao) return;
+    if (!_ativo || _finalizando) return;
+
+    _posicoesRecebidas++;
+
+    if (_processandoPosicao) {
+      _descartadasOcupado++;
+      return;
+    }
 
     _processandoPosicao = true;
 
@@ -222,10 +355,21 @@ class RastreamentoDeslocamentoService {
 
     if (!posicao.latitude.isFinite ||
         !posicao.longitude.isFinite ||
-        !posicao.accuracy.isFinite ||
-        posicao.accuracy > 35) {
+        !posicao.accuracy.isFinite) {
       return;
     }
+
+    if (posicao.accuracy > _precisaoMaximaMetros) {
+      if (!permitirFinalizacao) _descartadasPrecisao++;
+
+      debugPrint(
+        'POSIÇÃO DESCARTADA: precisão ruim '
+        '(${posicao.accuracy.toStringAsFixed(0)} m).',
+      );
+      return;
+    }
+
+    if (!permitirFinalizacao) _verificarChegada(posicao);
 
     if (_ultimaLatitude == null || _ultimaLongitude == null) {
       _ultimaLatitude = posicao.latitude;
@@ -247,14 +391,16 @@ class RastreamentoDeslocamentoService {
 
     final precisaoAnterior = _ultimaPrecisao ?? 15;
 
-    final distanciaMinima = [
+    final distanciaMinima = math.max(
       8.0,
       (precisaoAnterior + posicao.accuracy) * 0.35,
-    ].reduce((a, b) => a > b ? a : b);
+    );
 
     // Na posição final, atualizamos as coordenadas mesmo
     // quando o deslocamento for pequeno demais para somar km.
     if (distanciaMetros < distanciaMinima) {
+      if (!permitirFinalizacao) _descartadasDistancia++;
+
       if (permitirFinalizacao) {
         _ultimaLatitude = posicao.latitude;
         _ultimaLongitude = posicao.longitude;
@@ -267,6 +413,8 @@ class RastreamentoDeslocamentoService {
     }
 
     if (posicao.speed.isFinite && posicao.speed > 45) {
+      if (!permitirFinalizacao) _descartadasVelocidade++;
+
       debugPrint(
         'POSIÇÃO DESCARTADA: velocidade GPS incompatível '
         '(${posicao.speed.toStringAsFixed(1)} m/s).',
@@ -275,6 +423,8 @@ class RastreamentoDeslocamentoService {
     }
 
     _kmPercorrido += distanciaMetros / 1000;
+
+    if (!permitirFinalizacao) _posicoesAceitas++;
 
     _ultimaLatitude = posicao.latitude;
     _ultimaLongitude = posicao.longitude;
@@ -286,6 +436,60 @@ class RastreamentoDeslocamentoService {
       'KM GPS: ${_kmPercorrido.toStringAsFixed(3)} | '
       'Trecho: ${distanciaMetros.toStringAsFixed(1)} m',
     );
+
+    if (!permitirFinalizacao) {
+      unawaited(_enviarCheckpointRemoto());
+    }
+  }
+
+  // =====================================================
+  // CHECKPOINT DO KM NO SUPABASE (MELHOR ESFORÇO)
+  // =====================================================
+
+  Future<void> _enviarCheckpointRemoto() async {
+    if (!_checkpointRemotoAtivo) return;
+
+    final id = _deslocamentoId;
+
+    if (id == null || _enviandoCheckpoint || _finalizando || !_ativo) return;
+
+    final agora = DateTime.now();
+    final ultimo = _ultimoCheckpoint;
+
+    if (ultimo != null && agora.difference(ultimo) < _intervaloCheckpoint) {
+      return;
+    }
+
+    _enviandoCheckpoint = true;
+    _ultimoCheckpoint = agora;
+
+    try {
+      final km = double.parse(_kmPercorrido.toStringAsFixed(3));
+
+      final linhas = await _supabase
+          .from('deslocamentos_os')
+          .update({
+            'km_percorrido': km,
+            'atualizado_em': agora.toUtc().toIso8601String(),
+          })
+          .eq('id', id)
+          .eq('status', 'em_andamento')
+          .select('id');
+
+      if (linhas.isEmpty) {
+        debugPrint(
+          'CHECKPOINT SEM EFEITO: nenhuma linha atualizada. '
+          'Verifique a política (RLS) de UPDATE em deslocamentos_os '
+          'ou se o registro já deixou de estar em_andamento.',
+        );
+      } else {
+        debugPrint('CHECKPOINT ENVIADO: $km km');
+      }
+    } catch (e) {
+      debugPrint('CHECKPOINT NÃO ENVIADO: $e');
+    } finally {
+      _enviandoCheckpoint = false;
+    }
   }
 
   // =====================================================
@@ -321,6 +525,10 @@ class RastreamentoDeslocamentoService {
 
   Future<bool> _recuperarEstado() async {
     final preferencias = await SharedPreferences.getInstance();
+
+    // Garante que o que foi gravado por outro isolate/instância
+    // (por exemplo, serviço em segundo plano) seja lido.
+    await preferencias.reload();
 
     final conteudo = preferencias.getString(_chaveEstado);
 
@@ -380,6 +588,8 @@ class RastreamentoDeslocamentoService {
   Future<List<Map<String, dynamic>>> _lerFila() async {
     final preferencias = await SharedPreferences.getInstance();
 
+    await preferencias.reload();
+
     final conteudo = preferencias.getString(_chaveFila);
 
     if (conteudo == null || conteudo.isEmpty) return [];
@@ -403,6 +613,30 @@ class RastreamentoDeslocamentoService {
     final preferencias = await SharedPreferences.getInstance();
 
     await preferencias.setString(_chaveFila, jsonEncode(fila));
+  }
+
+  Future<void> _registrarFalhaNaFila(String id, String motivo) async {
+    try {
+      final fila = await _lerFila();
+
+      final indice = fila.indexWhere(
+        (item) => item['deslocamento_id']?.toString() == id,
+      );
+
+      if (indice < 0) return;
+
+      final tentativas =
+          ((fila[indice]['tentativas'] as num?)?.toInt() ?? 0) + 1;
+
+      fila[indice]['tentativas'] = tentativas;
+      fila[indice]['ultimo_erro'] = motivo;
+      fila[indice]['ultima_tentativa_em'] =
+          DateTime.now().toIso8601String();
+
+      await _salvarFila(fila);
+    } catch (e) {
+      debugPrint('ERRO AO REGISTRAR FALHA NA FILA: $e');
+    }
   }
 
   Future<void> _enfileirarTrechoAtual() async {
@@ -441,6 +675,7 @@ class RastreamentoDeslocamentoService {
       'longitude_fim': longitude,
       'finalizado_em': DateTime.now().toIso8601String(),
       'status_sincronizacao': 'pendente',
+      'tentativas': 0,
     });
 
     // A fila é gravada antes de apagar o estado ativo.
@@ -456,65 +691,102 @@ class RastreamentoDeslocamentoService {
   // SINCRONIZAR FILA COM SUPABASE
   // =====================================================
 
+  // Aceita os formatos mais comuns de retorno de uma função SQL:
+  // true, {"sucesso": true}, {"success": true} ou {"ok": true}.
+  bool _confirmouTrecho(dynamic resposta) {
+    if (resposta == true) return true;
+
+    if (resposta is Map) {
+      final valor =
+          resposta['sucesso'] ?? resposta['success'] ?? resposta['ok'];
+
+      return valor == true;
+    }
+
+    return false;
+  }
+
   Future<void> sincronizarPendentes() async {
-    final fila = await _lerFila();
+    if (_sincronizando) return;
 
-    if (fila.isEmpty) return;
+    _sincronizando = true;
 
-    debugPrint('SINCRONIZANDO ${fila.length} TRECHO(S) PENDENTE(S).');
+    try {
+      final fila = await _lerFila();
 
-    for (final trecho in List<Map<String, dynamic>>.from(fila)) {
-      final id = trecho['deslocamento_id']?.toString();
+      if (fila.isEmpty) return;
 
-      final latitude = (trecho['latitude_fim'] as num?)?.toDouble();
+      debugPrint('SINCRONIZANDO ${fila.length} TRECHO(S) PENDENTE(S).');
 
-      final longitude = (trecho['longitude_fim'] as num?)?.toDouble();
+      for (final trecho in List<Map<String, dynamic>>.from(fila)) {
+        final id = trecho['deslocamento_id']?.toString();
 
-      final km = (trecho['km_percorrido'] as num?)?.toDouble();
+        final latitude = (trecho['latitude_fim'] as num?)?.toDouble();
 
-      if (id == null ||
-          id.isEmpty ||
-          latitude == null ||
-          longitude == null ||
-          km == null ||
-          !latitude.isFinite ||
-          !longitude.isFinite ||
-          !km.isFinite ||
-          km < 0) {
-        debugPrint('TRECHO PENDENTE INVÁLIDO. ID: $id');
-        continue;
-      }
+        final longitude = (trecho['longitude_fim'] as num?)?.toDouble();
 
-      try {
-        final resposta = await _supabase.rpc(
-          'registrar_fim_deslocamento_os',
-          params: {
-            'p_deslocamento_id': id,
-            'p_latitude_fim': latitude,
-            'p_longitude_fim': longitude,
-            'p_km_percorrido': km,
-          },
-        );
+        final km = (trecho['km_percorrido'] as num?)?.toDouble();
 
-        if (resposta != true) {
-          debugPrint('SUPABASE NÃO CONFIRMOU O TRECHO $id.');
+        if (id == null ||
+            id.isEmpty ||
+            latitude == null ||
+            longitude == null ||
+            km == null ||
+            !latitude.isFinite ||
+            !longitude.isFinite ||
+            !km.isFinite ||
+            km < 0) {
+          debugPrint('TRECHO PENDENTE INVÁLIDO. ID: $id');
           continue;
         }
 
-        // Só remove depois da confirmação positiva.
-        final filaAtualizada = await _lerFila();
+        try {
+          final resposta = await _supabase.rpc(
+            'registrar_fim_deslocamento_os',
+            params: {
+              'p_deslocamento_id': id,
+              'p_latitude_fim': latitude,
+              'p_longitude_fim': longitude,
+              'p_km_percorrido': km,
+            },
+          );
 
-        filaAtualizada.removeWhere(
-          (item) => item['deslocamento_id']?.toString() == id,
-        );
+          debugPrint(
+            'RESPOSTA DE registrar_fim_deslocamento_os ($id): $resposta',
+          );
 
-        await _salvarFila(filaAtualizada);
+          if (!_confirmouTrecho(resposta)) {
+            debugPrint(
+              'SUPABASE NÃO CONFIRMOU O TRECHO $id. Resposta: $resposta',
+            );
 
-        debugPrint('TRECHO SINCRONIZADO E REMOVIDO DA FILA: $id');
-      } catch (e) {
-        // Mantém o trecho na fila para nova tentativa.
-        debugPrint('TRECHO $id CONTINUA PENDENTE: $e');
+            await _registrarFalhaNaFila(
+              id,
+              'Sem confirmação. Resposta: $resposta',
+            );
+
+            continue;
+          }
+
+          // Só remove depois da confirmação positiva.
+          final filaAtualizada = await _lerFila();
+
+          filaAtualizada.removeWhere(
+            (item) => item['deslocamento_id']?.toString() == id,
+          );
+
+          await _salvarFila(filaAtualizada);
+
+          debugPrint('TRECHO SINCRONIZADO E REMOVIDO DA FILA: $id');
+        } catch (e) {
+          // Mantém o trecho na fila para nova tentativa.
+          debugPrint('TRECHO $id CONTINUA PENDENTE: $e');
+
+          await _registrarFalhaNaFila(id, e.toString());
+        }
       }
+    } finally {
+      _sincronizando = false;
     }
   }
 
@@ -584,6 +856,16 @@ class RastreamentoDeslocamentoService {
         '${_kmPercorrido.toStringAsFixed(3)} km',
       );
 
+      debugPrint(
+        'RESUMO DO TRECHO | recebidas: $_posicoesRecebidas | '
+        'aceitas: $_posicoesAceitas | '
+        'descartadas por precisão (> ${_precisaoMaximaMetros.toStringAsFixed(0)} m): '
+        '$_descartadasPrecisao | '
+        'por distância mínima: $_descartadasDistancia | '
+        'por velocidade: $_descartadasVelocidade | '
+        'por processamento ocupado: $_descartadasOcupado',
+      );
+
       _limparMemoria();
 
       // A sincronização é uma tentativa.
@@ -637,6 +919,77 @@ class RastreamentoDeslocamentoService {
   }
 
   // =====================================================
+  // CONFIGURAÇÃO DO STREAM DE GPS
+  // =====================================================
+
+  LocationSettings _montarConfiguracaoGPS() {
+    if (kIsWeb) {
+      return const LocationSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+      );
+    }
+
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 15,
+        intervalDuration: const Duration(seconds: 10),
+        foregroundNotificationConfig: const ForegroundNotificationConfig(
+          notificationTitle: 'BaseTec OS - Deslocamento ativo',
+          notificationText: 'Registrando a quilometragem do atendimento.',
+          // Mantém a CPU ativa com a tela apagada (Maps/Waze em uso).
+          enableWakeLock: true,
+          setOngoing: true,
+        ),
+      );
+    }
+
+    return AppleSettings(
+      accuracy: LocationAccuracy.high,
+      activityType: ActivityType.automotiveNavigation,
+      distanceFilter: 15,
+      pauseLocationUpdatesAutomatically: false,
+      showBackgroundLocationIndicator: true,
+      allowBackgroundLocationUpdates: true,
+    );
+  }
+
+  Future<void> _iniciarStream({required int osId}) async {
+    await _assinatura?.cancel();
+    _assinatura = null;
+
+    try {
+      _assinatura = Geolocator.getPositionStream(
+        locationSettings: _montarConfiguracaoGPS(),
+      ).listen(
+        (posicao) {
+          unawaited(_processarPosicao(posicao));
+        },
+        onError: (erro) {
+          debugPrint('ERRO NO RASTREAMENTO GPS: $erro');
+        },
+      );
+
+      await _iniciarEscutaStatusOS(osId: osId);
+    } catch (e) {
+      _ativo = false;
+      await _salvarEstado();
+      rethrow;
+    }
+  }
+
+  void _zerarContadores() {
+    _posicoesRecebidas = 0;
+    _posicoesAceitas = 0;
+    _descartadasPrecisao = 0;
+    _descartadasDistancia = 0;
+    _descartadasVelocidade = 0;
+    _descartadasOcupado = 0;
+    _ultimoCheckpoint = null;
+  }
+
+  // =====================================================
   // INICIAR RASTREAMENTO
   // =====================================================
 
@@ -646,6 +999,7 @@ class RastreamentoDeslocamentoService {
     required Position posicaoInicial,
   }) async {
     await prepararPermissoes();
+    await _carregarConfigGps();
 
     if (_finalizando) {
       throw Exception(
@@ -691,6 +1045,7 @@ class RastreamentoDeslocamentoService {
       _deslocamentoId = deslocamentoId;
       _osId = osId;
       _kmPercorrido = 0;
+      _zerarContadores();
     }
 
     await _assinatura?.cancel();
@@ -707,54 +1062,7 @@ class RastreamentoDeslocamentoService {
 
     await _salvarEstado();
 
-    final LocationSettings configuracao;
-
-    if (kIsWeb) {
-      configuracao = const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 15,
-      );
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      configuracao = AndroidSettings(
-        accuracy: LocationAccuracy.high,
-        distanceFilter: 15,
-        intervalDuration: const Duration(seconds: 10),
-        foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'BaseTec OS - Deslocamento ativo',
-          notificationText: 'Registrando a quilometragem do atendimento.',
-          enableWakeLock: false,
-          setOngoing: true,
-        ),
-      );
-    } else {
-      configuracao = AppleSettings(
-        accuracy: LocationAccuracy.high,
-        activityType: ActivityType.automotiveNavigation,
-        distanceFilter: 15,
-        pauseLocationUpdatesAutomatically: false,
-        showBackgroundLocationIndicator: true,
-        allowBackgroundLocationUpdates: true,
-      );
-    }
-
-    try {
-      _assinatura = Geolocator.getPositionStream(
-        locationSettings: configuracao,
-      ).listen(
-        (posicao) {
-          unawaited(_processarPosicao(posicao));
-        },
-        onError: (erro) {
-          debugPrint('ERRO NO RASTREAMENTO GPS: $erro');
-        },
-      );
-
-      await _iniciarEscutaStatusOS(osId: osId);
-    } catch (e) {
-      _ativo = false;
-      await _salvarEstado();
-      rethrow;
-    }
+    await _iniciarStream(osId: osId);
 
     debugPrint('RASTREAMENTO INICIADO');
     debugPrint('PLATAFORMA WEB: $kIsWeb');
@@ -765,16 +1073,68 @@ class RastreamentoDeslocamentoService {
   }
 
   // =====================================================
+  // RETOMAR RASTREAMENTO SE O APP FOI FECHADO NO TRAJETO
+  // =====================================================
+
+  /// Deve ser chamado quando o app abre (por exemplo, na tela do técnico).
+  /// Se existe um deslocamento salvo localmente que não está sendo
+  /// rastreado (o app foi fechado ou o sistema encerrou o processo),
+  /// retoma a coleta do GPS a partir do km já acumulado.
+  /// Se a OS já saiu de EM_DESLOCAMENTO, o trecho é encerrado e enviado.
+  Future<bool> retomarSeNecessario() async {
+    if (_ativo) return true;
+
+    if (_finalizando) return false;
+
+    if (_supabase.auth.currentUser == null) return false;
+
+    await _carregarConfigGps();
+
+    final recuperado = await _recuperarEstado();
+
+    if (!recuperado || _osId == null || _deslocamentoId == null) {
+      return false;
+    }
+
+    try {
+      await prepararPermissoes();
+    } catch (e) {
+      debugPrint('NÃO FOI POSSÍVEL RETOMAR O RASTREAMENTO: $e');
+      return false;
+    }
+
+    _ativo = true;
+
+    await _salvarEstado();
+
+    await _iniciarStream(osId: _osId!);
+
+    debugPrint(
+      'RASTREAMENTO RETOMADO: OS $_osId | '
+      '${_kmPercorrido.toStringAsFixed(3)} km acumulados',
+    );
+
+    return true;
+  }
+
+  // =====================================================
   // CONSULTAR ESTADO LOCAL DO RASTREAMENTO
   // =====================================================
 
   Future<Map<String, dynamic>?> obterEstadoAtual() async {
-    final recuperado = await _recuperarEstado();
+    // Com o rastreamento ativo, a memória é a fonte mais atual.
+    // Reler o armazenamento aqui poderia sobrescrever o km acumulado.
+    final ativoEmMemoria =
+        _ativo && _deslocamentoId != null && _osId != null;
 
-    if (!recuperado) return null;
+    if (!ativoEmMemoria) {
+      final recuperado = await _recuperarEstado();
 
-    if (_osId != null) {
-      await _iniciarEscutaStatusOS(osId: _osId!);
+      if (!recuperado) return null;
+
+      if (_osId != null) {
+        await _iniciarEscutaStatusOS(osId: _osId!);
+      }
     }
 
     if (_deslocamentoId == null || _osId == null) {
@@ -801,10 +1161,21 @@ class RastreamentoDeslocamentoService {
   }) async {
     // Prioriza o estado local. Assim, se a internet cair,
     // o trecho ainda poderá ser encerrado e preservado.
-    final recuperado = await _recuperarEstado();
+    final emMemoria = _deslocamentoId != null && _osId == osId;
+
+    final recuperado = emMemoria ? true : await _recuperarEstado();
 
     if (recuperado && _osId == osId) {
       await _finalizarLocalmente(tentarSincronizar: true);
+      return;
+    }
+
+    // Trecho já encerrado (por exemplo, ao chegar) e aguardando envio:
+    // o km está salvo na fila local, então não há o que finalizar.
+    final fila = await _lerFila();
+
+    if (fila.any((item) => item['os_id']?.toString() == osId.toString())) {
+      await sincronizarPendentes();
       return;
     }
 
@@ -865,6 +1236,14 @@ class RastreamentoDeslocamentoService {
 
     _ativo = false;
     _processandoPosicao = false;
+
+    _destinoLat = null;
+    _destinoLng = null;
+    _aoChegar = null;
+    _chegadaDetectada = false;
+    _leiturasNoLocal = 0;
+
+    _zerarContadores();
   }
 
   // =====================================================

@@ -1,73 +1,188 @@
+import 'package:basetec_os/funcionalidades/equipe/sessao_trabalho_service.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
+import 'package:basetec_os/funcionalidades/gastos/apresentacao/telas/tela_controle_gastos.dart';
+
+import '../../../../compartilhado/tema_cores.dart';
+
+/// Menu lateral do técnico. Só mostra o que realmente funciona.
 class DrawerTecnico extends StatelessWidget {
-  const DrawerTecnico({super.key});
+  final String nomeTecnico;
+
+  const DrawerTecnico({super.key, this.nomeTecnico = 'Técnico'});
+
+  Future<void> _sair(BuildContext context) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppCores.cardEscuro,
+        title: const Text(
+          'Sair do BaseTec OS?',
+          style: TextStyle(color: AppCores.textoBranco),
+        ),
+        content: const Text(
+          'Você precisará entrar novamente para ver suas ordens.',
+          style: TextStyle(color: AppCores.textoSecundario),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancelar'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text(
+              'Sair',
+              style: TextStyle(color: AppCores.despesa),
+            ),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true) return;
+
+    final navigator = Navigator.of(context);
+
+    await SessaoTrabalhoService.instancia.encerrarSessao();
+    await Supabase.instance.client.auth.signOut();
+
+    // A tela de entrada reage ao logout; isto só limpa telas empilhadas.
+    navigator.popUntil((rota) => rota.isFirst);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final email = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final inicial = nomeTecnico.trim().isEmpty
+        ? 'T'
+        : nomeTecnico.trim()[0].toUpperCase();
+
     return Drawer(
+      backgroundColor: AppCores.navbar,
       child: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 20),
-
-            const CircleAvatar(
-              radius: 35,
-              child: Icon(Icons.person),
-            ),
-
-            const SizedBox(height: 12),
-
-            const Text(
-              'Técnico',
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.bold,
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 22),
+              decoration: BoxDecoration(
+                gradient: AppCores.gradienteCard,
+                border: const Border(
+                  bottom: BorderSide(color: AppCores.bordaEscura),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: AppCores.primaria,
+                    child: Text(
+                      inicial,
+                      style: const TextStyle(
+                        color: AppCores.textoBranco,
+                        fontSize: 26,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    nomeTecnico,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      color: AppCores.textoBranco,
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  if (email.isNotEmpty) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      email,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: AppCores.textoSecundario,
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
 
-            const Divider(height: 30),
+            const SizedBox(height: 10),
 
-            ListTile(
-              leading: const Icon(Icons.dashboard),
-              title: const Text('Dashboard'),
-              onTap: () {},
+            _item(
+              icone: Icons.dashboard_rounded,
+              titulo: 'Meu painel',
+              ativo: true,
+              onTap: () => Navigator.pop(context),
             ),
 
-            ListTile(
-              leading: const Icon(Icons.calendar_month),
-              title: const Text('Agenda'),
-              onTap: () {},
-            ),
-
-            ListTile(
-              leading: const Icon(Icons.assignment),
-              title: const Text('Ordens de Serviço'),
-              onTap: () {},
-            ),
-
-            ListTile(
-              leading: const Icon(Icons.route),
-              title: const Text('Rotas'),
-              onTap: () {},
-            ),
-
-            ListTile(
-              leading: const Icon(Icons.inventory_2),
-              title: const Text('Estoque'),
-              onTap: () {},
+            _item(
+              icone: Icons.account_balance_wallet_outlined,
+              titulo: 'Controle de gastos',
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => const TelaControleGastos(),
+                  ),
+                );
+              },
             ),
 
             const Spacer(),
 
-            const Divider(),
+            const Divider(color: AppCores.bordaEscura, height: 1),
 
-            ListTile(
-              leading: const Icon(Icons.logout),
-              title: const Text('Sair'),
-              onTap: () {},
+            _item(
+              icone: Icons.logout_rounded,
+              titulo: 'Sair',
+              cor: AppCores.despesa,
+              onTap: () => _sair(context),
             ),
+
+            const SizedBox(height: 8),
           ],
+        ),
+      ),
+    );
+  }
+
+  Widget _item({
+    required IconData icone,
+    required String titulo,
+    required VoidCallback onTap,
+    bool ativo = false,
+    Color? cor,
+  }) {
+    final corItem =
+        cor ?? (ativo ? AppCores.primaria : AppCores.textoPrincipal);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+      child: Material(
+        color: ativo ? AppCores.primaria.withOpacity(0.12) : Colors.transparent,
+        borderRadius: BorderRadius.circular(12),
+        child: ListTile(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+          leading: Icon(icone, color: corItem),
+          title: Text(
+            titulo,
+            style: TextStyle(
+              color: corItem,
+              fontWeight: ativo ? FontWeight.bold : FontWeight.w500,
+            ),
+          ),
+          onTap: onTap,
         ),
       ),
     );

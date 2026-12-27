@@ -7,20 +7,35 @@ import 'geocoding_provider.dart';
 import 'geocoding_service.dart';
 
 class LocationService {
-  final String apiKey;
-
   late final GeocodingCacheRepository _cache;
   late final GeocodingProvider _provider;
 
-  LocationService({
-    required this.apiKey,
-  }) {
+  LocationService() {
     _cache = GeocodingCacheRepository(
       Supabase.instance.client,
     );
 
-    _provider = GeocodingProvider(
-      googleApiKey: apiKey,
+    _provider = GeocodingProvider();
+  }
+
+  /// Usada pela tela de nova OS: procura o ponto da casa (rua e número).
+  /// Não usa o cache antigo (ele guarda pontos aproximados do CEP).
+  /// Se só achar a rua ou o CEP, devolve com exato = false.
+  Future<GeocodingResult?> obterCoordenadasExatas({
+    required String rua,
+    required String numero,
+    required String cidade,
+    required String estado,
+    required String cep,
+    String? bairro,
+  }) {
+    return _provider.buscarEnderecoExato(
+      rua: rua,
+      numero: numero,
+      cidade: cidade,
+      estado: estado,
+      cep: cep.replaceAll(RegExp(r'\D'), ''),
+      bairro: bairro,
     );
   }
 
@@ -33,6 +48,24 @@ class LocationService {
     String? bairro,
   }) async {
     final cepLimpo = cep.replaceAll(RegExp(r'\D'), '');
+
+    // Com rua e cidade, procura o ENDEREÇO (Google -> mapa livre -> CEP).
+    // O cache por CEP abaixo dava o mesmo ponto (centro da cidade) a todos
+    // os endereços do CEP e distorcia o km das rotas.
+    if (rua.trim().length >= 3 &&
+        cidade.trim().isNotEmpty &&
+        estado.trim().isNotEmpty) {
+      final endereco = await _provider.buscarEnderecoExato(
+        rua: rua,
+        numero: numero,
+        cidade: cidade,
+        estado: estado,
+        cep: cepLimpo,
+        bairro: bairro,
+      );
+
+      if (endereco != null) return endereco;
+    }
 
     // 1. Verifica o cache pelo CEP.
     if (cepLimpo.isNotEmpty) {

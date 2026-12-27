@@ -1,7 +1,6 @@
 // lib/funcionalidades/cadastro/apresentacao/telas/cadastro_os/widgets/os_submit_button.dart
 
 import 'package:flutter/material.dart';
-import '../../../../../../compartilhado/tema_cores.dart';
 
 class OsSubmitButton extends StatelessWidget {
   final bool loading;

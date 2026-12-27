@@ -1,9 +1,22 @@
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class OsAdminService {
   final SupabaseClient _supabase = Supabase.instance.client;
+
+  /// Avisa as telas abertas neste aparelho (ex.: painel do administrativo)
+  /// que uma OS foi cancelada, excluída ou alterada, para recarregarem na hora.
+  static final StreamController<void> _mudancas =
+      StreamController<void>.broadcast();
+
+  static Stream<void> get mudancas => _mudancas.stream;
+
+  static void _avisarMudanca() {
+    if (!_mudancas.isClosed) _mudancas.add(null);
+  }
 
   // =========================================================
   // CANCELAR OS
@@ -15,14 +28,23 @@ class OsAdminService {
     try {
       debugPrint('CANCELANDO OS: $osId');
 
-      await _supabase
+      final alteradas = await _supabase
           .from('ordens_servico')
           .update({
             'status': 'cancelada',
           })
-          .eq('id', osId);
+          .eq('id', osId)
+          .select('id');
+
+      // Se o banco bloquear a alteração (permissão), a lista vem vazia.
+      if (alteradas.isEmpty) {
+        debugPrint('CANCELAMENTO NÃO APLICADO: nenhuma linha alterada.');
+        return false;
+      }
 
       debugPrint('OS CANCELADA');
+
+      _avisarMudanca();
 
       return true;
     } catch (e) {
@@ -42,12 +64,24 @@ class OsAdminService {
     try {
       debugPrint('EXCLUINDO OS: $osId');
 
-      await _supabase
+      final excluidas = await _supabase
           .from('ordens_servico')
           .delete()
-          .eq('id', osId);
+          .eq('id', osId)
+          .select('id');
+
+      // O Supabase não dá erro quando a permissão (RLS) bloqueia a exclusão:
+      // ele só não apaga nada. Por isso confere se alguma linha foi apagada.
+      if (excluidas.isEmpty) {
+        debugPrint(
+          'EXCLUSÃO NÃO APLICADA: nenhuma linha apagada (permissão do banco?).',
+        );
+        return false;
+      }
 
       debugPrint('OS EXCLUIDA');
+
+      _avisarMudanca();
 
       return true;
     } catch (e) {
@@ -136,10 +170,12 @@ class OsAdminService {
       await _supabase
           .from('ordens_servico')
           .update({
+            // Hora local convertida para UTC (com fuso). Sem isso o banco
+            // entendia 08:00 como 08:00 UTC e a OS aparecia às 05:00.
             'janela_inicio_agendada':
-                novaDataInicio.toIso8601String(),
+                novaDataInicio.toUtc().toIso8601String(),
             'janela_fim_agendada':
-                novaDataFim.toIso8601String(),
+                novaDataFim.toUtc().toIso8601String(),
           })
           .eq('id', osId);
 

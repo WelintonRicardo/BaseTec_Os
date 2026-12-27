@@ -6,18 +6,69 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'enums/pdf_template_type.dart';
+import 'gerador_pdf_cliente_ausente.dart';
 import 'repositorios/pdf_empresa_repository.dart';
 import 'widgets/pdf_footer.dart';
 import 'widgets/pdf_header.dart';
 import 'widgets/pdf_signature.dart';
+import '../storage/evidencias_storage_service.dart';
+import '../assinatura_util.dart';
 
 class GeradorPdfOs {
+  /// Texto da garantia para o laudo. Vazio quando a empresa escolheu mostrar
+  /// só nos orçamentos ou em nenhum lugar (Configurações > Informações
+  /// comerciais).
+  static Future<String> _garantiaDaEmpresa() async {
+    try {
+      final client = Supabase.instance.client;
+      final user = client.auth.currentUser;
+      if (user == null) return '';
+
+      final perfil = await client
+          .from('perfis')
+          .select('empresa_id')
+          .eq('id', user.id)
+          .maybeSingle();
+      final empresaId = perfil?['empresa_id'];
+      if (empresaId == null) return '';
+
+      final c = await client
+          .from('empresa_config_comercial')
+          .select()
+          .eq('empresa_id', empresaId)
+          .maybeSingle();
+      if (c == null) return '';
+
+      final exibir = (c['garantia_exibir'] ?? 'todos').toString();
+      if (exibir != 'todos') return '';
+
+      final dias = int.tryParse('${c['garantia_dias'] ?? 0}') ?? 0;
+      final termos = (c['termos_garantia'] ?? '').toString().trim();
+
+      return [
+        if (dias > 0) '$dias dias sobre o serviço realizado.',
+        if (termos.isNotEmpty) termos,
+      ].join('\n\n');
+    } catch (_) {
+      return '';
+    }
+  }
+
   static Future<Uint8List> gerar({
     required Map<String, dynamic> os,
     required Map<String, dynamic> tecnico,
   }) async {
+    // Visita sem atendimento (cliente ausente / residência não localizada)
+    // tem relatório próprio, no mesmo padrão visual.
+    final visita = await GeradorPdfClienteAusente.tentar(
+      os: os,
+      tecnico: tecnico,
+    );
+    if (visita != null) return visita;
+
     // FONTES
     final regularFont = pw.Font.ttf(
       await rootBundle.load('assets/fonts/Roboto-Regular.ttf'),
@@ -106,7 +157,9 @@ class GeradorPdfOs {
       try {
         if (url.trim().isEmpty) return null;
 
-        final response = await http.get(Uri.parse(url));
+        final urlAutorizada = await EvidenciasStorageService.urlAssinada(url);
+        if (urlAutorizada == null) return null;
+        final response = await http.get(Uri.parse(urlAutorizada));
 
         if (response.statusCode == 200 &&
             response.bodyBytes.isNotEmpty) {
@@ -163,8 +216,8 @@ class GeradorPdfOs {
 
     // DATA DO ATENDIMENTO
     final dataRelatorio =
-        DateTime.tryParse(texto(execucao?['fim_execucao'])) ??
-        DateTime.tryParse(texto(execucao?['inicio_execucao'])) ??
+        DateTime.tryParse(texto(execucao?['fim_execucao']))?.toLocal() ??
+        DateTime.tryParse(texto(execucao?['inicio_execucao']))?.toLocal() ??
         DateTime.now();
 
     final dataGeracao = DateTime.now();
@@ -229,11 +282,11 @@ class GeradorPdfOs {
     );
 
     final assinaturaCliente = assinaturaClienteBytes != null
-        ? pw.MemoryImage(assinaturaClienteBytes)
+        ? pw.MemoryImage(await assinaturaPreta(assinaturaClienteBytes))
         : null;
 
     final assinaturaTecnico = assinaturaTecnicoBytes != null
-        ? pw.MemoryImage(assinaturaTecnicoBytes)
+        ? pw.MemoryImage(await assinaturaPreta(assinaturaTecnicoBytes))
         : null;
 
     // CORES
@@ -535,6 +588,17 @@ class GeradorPdfOs {
       );
     }
 
+    // GARANTIA (só aparece se a empresa escolheu mostrar em todas as OS)
+    final garantia = await _garantiaDaEmpresa();
+
+    if (garantia.isNotEmpty) {
+      conteudo.add(
+        secao('Garantia', [
+          textoLivre(garantia),
+        ]),
+      );
+    }
+
     // FOTOS
     final List<pw.Widget> fotos = [];
 
@@ -627,7 +691,9 @@ class GeradorPdfOs {
           child: PdfSignatureWidget.build(
             template: template,
             titulo: 'Cliente',
-            nome: cliente,
+            nome: texto(execucao?['assinante_cliente_nome']).isNotEmpty
+                ? texto(execucao?['assinante_cliente_nome'])
+                : cliente,
             assinatura: assinaturaCliente,
           ),
         ),

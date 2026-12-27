@@ -1,17 +1,39 @@
 import 'dart:async';
 import 'dart:convert';
 
-import '../../../compartilhado/config/app_secrets.dart';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../dominio/cadastro_os_model.dart';
 import '../regras/service_rules.dart';
 
-import '../../clientes/models/cliente_model.dart';
-import '../../clientes/services/cliente_service.dart';
+import '../../rota/services/geocoding_service.dart';
 import '../../rota/services/location_service.dart';
+import '../../equipe/desligados.dart';
+
+/// Serviço configurado em Configurações > Operação > Prazos e tempos de
+/// serviço (tempo de execução e prazo para atender).
+class ServicoCatalogo {
+  const ServicoCatalogo({
+    required this.nome,
+    required this.tempoMin,
+    required this.prazoDias,
+  });
+
+  final String nome;
+  final int tempoMin;
+  final int prazoDias;
+
+  /// "1h30", "45 min"...
+  String get tempoTexto {
+    if (tempoMin < 60) return '$tempoMin min';
+    final h = tempoMin ~/ 60;
+    final m = tempoMin % 60;
+    return m == 0 ? '${h}h' : '${h}h${m.toString().padLeft(2, '0')}';
+  }
+}
 
 class CadastroOsController extends ChangeNotifier {
   // =========================================================
@@ -27,10 +49,23 @@ class CadastroOsController extends ChangeNotifier {
   List<Map<String, dynamic>> tecnicos = [];
 
   // =========================================================
-  // CONTROLLERS
+  // CAMPOS DO FORMULÁRIO
   // =========================================================
 
   final TextEditingController osController = TextEditingController();
+
+  /// Chamada quando termina a busca do endereço da OS recém-criada.
+  /// [atencao] = true quando o endereço não foi localizado ou ficou impreciso.
+  void Function(String mensagem, bool atencao)? aoLocalizarEndereco;
+
+  /// true quando a OS recém-criada já nasceu com a localização salva.
+  bool ultimaOsJaLocalizada = false;
+
+  /// Id da OS recém-criada.
+  int? ultimaOsId;
+
+  /// Técnico a escolher assim que a lista carregar (veio do orçamento).
+  String _tecnicoInicialId = '';
 
   final TextEditingController seguradoraController = TextEditingController();
 
@@ -64,9 +99,67 @@ class CadastroOsController extends ChangeNotifier {
 
   final TextEditingController valorPecasController = TextEditingController();
 
+  final TextEditingController equipamentoController = TextEditingController();
+
+  final TextEditingController marcaController = TextEditingController();
+
+  final TextEditingController modeloController = TextEditingController();
+
   // =========================================================
   // CAMPOS DE ESTADO
   // =========================================================
+
+  static const List<String> prioridades = [
+    'Baixa',
+    'Média',
+    'Alta',
+    'Urgente',
+  ];
+
+  /// Lista usada enquanto a empresa não montou a sua em
+  /// Configurações > Operação > Equipamentos e serviços.
+  static const List<String> equipamentosPadrao = [
+    'Ar-condicionado',
+    'Geladeira',
+    'Freezer',
+    'Câmara fria',
+    'Máquina de lavar',
+    'Lava e seca',
+    'Fogão / Cooktop',
+    'Forno',
+    'Micro-ondas',
+    'Bebedouro',
+    'Eletricista',
+    'Encanador',
+    'Desentupimento',
+    'Serviços rápidos',
+    'Outro',
+  ];
+
+  List<String> equipamentos = List<String>.of(equipamentosPadrao);
+
+  String prioridade = 'Média';
+
+  /// Esconde as seções opcionais para criar a OS o mais rápido possível.
+  bool modoRapido = false;
+
+  // Ponto da casa no mapa.
+  double? latitude;
+  double? longitude;
+
+  /// true = ponto da casa (ou confirmado pelo gestor); false = só a rua/região.
+  bool pontoExato = false;
+
+  /// true quando o gestor tocou/arrastou o pino no mapa.
+  bool pontoAjustadoManual = false;
+
+  bool buscandoPonto = false;
+
+  /// Mensagem curta sobre o ponto ("Localizado", "Não encontrado"...).
+  String? avisoPonto;
+
+  Timer? _esperaPonto;
+  int _buscaPontoId = 0;
 
   String? _tipoServico;
 
@@ -82,12 +175,430 @@ class CadastroOsController extends ChangeNotifier {
 
   String? errorMessage;
 
+  // Guardados para não repetir consulta a cada tecla ou a cada CEP.
+  String? _empresaId;
+  String? _ultimoCepBuscado;
+
   // =========================================================
   // CONSTRUTOR
   // =========================================================
 
   CadastroOsController() {
     carregarTecnicos();
+    carregarEquipamentos();
+    carregarCatalogoServicos();
+    _prepararNumero();
+  }
+
+  // =========================================================
+  // NÚMERO DA OS (sugestão do próximo)
+  // =========================================================
+
+  /// Próximo número da sequência da empresa, ou null se ainda não carregou.
+  String? proximoNumero;
+
+  /// true quando o número do campo foi colocado pelo sistema.
+  bool get numeroSugerido =>
+      proximoNumero != null && osController.text.trim() == proximoNumero;
+
+  void usarProximoNumero() {
+    final numero = proximoNumero;
+    if (numero == null) return;
+
+    osController.text = numero;
+    notifyListeners();
+  }
+
+  /// Calcula o próximo número. Só preenche sozinho quando a empresa usa
+  /// numeração própria: quem recebe o número da seguradora digita o dela.
+  Future<void> _prepararNumero() async {
+    try {
+      final empresaId = await _obterEmpresaId();
+      if (empresaId == null) return;
+
+      final linhas = await _client
+          .from('ordens_servico')
+          .select('numero_os')
+          .eq('empresa_id', empresaId)
+          .order('id', ascending: false)
+          .limit(300);
+
+      final numeros = [
+        for (final l in linhas) (l['numero_os'] ?? '').toString().trim(),
+      ];
+
+      // Número próprio: só dígitos e curto (os de seguradora são longos).
+      final proprio = RegExp(r'^\d{1,6}$');
+      final usados = {
+        for (final n in numeros)
+          if (proprio.hasMatch(n)) int.parse(n),
+      };
+
+      final ultimo = numeros.firstWhere(proprio.hasMatch, orElse: () => '');
+      var proximo = ultimo.isEmpty ? 1 : int.parse(ultimo) + 1;
+      while (usados.contains(proximo)) {
+        proximo++;
+      }
+
+      if (_descartado) return;
+      proximoNumero = '$proximo';
+
+      final recentes = numeros.take(20).toList();
+      final proprios = recentes.where(proprio.hasMatch).length;
+
+      if (osController.text.trim().isEmpty &&
+          proprios * 2 >= recentes.length) {
+        osController.text = proximoNumero!;
+      }
+
+      notifyListeners();
+    } catch (e) {
+      debugPrint('NOVA OS: número não sugerido: $e');
+    }
+  }
+
+  bool _descartado = false;
+
+  // =========================================================
+  // SERVIÇOS DA EMPRESA (tempo previsto e prazo)
+  // =========================================================
+
+  List<ServicoCatalogo> catalogoServicos = [];
+
+  ServicoCatalogo? servicoCatalogo;
+
+  Future<void> carregarCatalogoServicos() async {
+    try {
+      final empresaId = await _obterEmpresaId();
+
+      if (empresaId == null) return;
+
+      final linhas = await _client
+          .from('empresa_servicos')
+          .select('nome, tempo_minutos, prazo_dias')
+          .eq('empresa_id', empresaId)
+          .eq('ativo', true)
+          .order('nome');
+
+      catalogoServicos = (linhas as List)
+          .map((l) => ServicoCatalogo(
+                nome: (l['nome'] ?? '').toString().trim(),
+                tempoMin: (l['tempo_minutos'] as num?)?.toInt() ?? 60,
+                prazoDias: (l['prazo_dias'] as num?)?.toInt() ?? 0,
+              ))
+          .where((s) => s.nome.isNotEmpty)
+          .toList();
+
+      notifyListeners();
+    } catch (e) {
+      // Tabela ainda sem uso: o formulário continua como sempre foi.
+      debugPrint('ERRO AO CARREGAR SERVIÇOS DA EMPRESA: $e');
+    }
+  }
+
+  /// Escolhe o serviço: o término do agendamento passa a ser o início mais o
+  /// tempo configurado para ele.
+  void definirServicoCatalogo(String? nome) {
+    servicoCatalogo = nome == null
+        ? null
+        : catalogoServicos.where((s) => s.nome == nome).firstOrNull;
+
+    _ajustarFimPeloServico();
+
+    notifyListeners();
+  }
+
+  void _ajustarFimPeloServico() {
+    final s = servicoCatalogo;
+    final inicio = horaInicio;
+
+    if (s == null || inicio == null) return;
+
+    final total = inicio.hour * 60 + inicio.minute + s.tempoMin;
+
+    // Passou da meia-noite: deixa o término como está para o gestor ajustar.
+    if (total < 24 * 60) {
+      horaFim = TimeOfDay(hour: total ~/ 60, minute: total % 60);
+    }
+  }
+
+  /// Aviso (não bloqueia) quando a data passa do prazo configurado.
+  String? get avisoPrazoServico {
+    final s = servicoCatalogo;
+    final data = dataAgendamento;
+
+    if (s == null || s.prazoDias <= 0 || data == null) return null;
+
+    final hoje = DateTime.now();
+    final limite = DateTime(hoje.year, hoje.month, hoje.day)
+        .add(Duration(days: s.prazoDias));
+
+    if (data.isAfter(limite)) {
+      return 'Passa do prazo de ${s.prazoDias} dia(s) definido para '
+          '"${s.nome}".';
+    }
+
+    return null;
+  }
+
+  /// Avisa as telas que algum campo mudou (usado pelas seções do formulário).
+  void atualizar() => notifyListeners();
+
+  // =========================================================
+  // EMPRESA DE QUEM ESTÁ LOGADO (consulta uma vez só)
+  // =========================================================
+
+  Future<String?> _obterEmpresaId() async {
+    if (_empresaId != null) {
+      return _empresaId;
+    }
+
+    final user = _client.auth.currentUser;
+
+    if (user == null) {
+      return null;
+    }
+
+    final perfil = await _client
+        .from('perfis')
+        .select('empresa_id')
+        .eq('id', user.id)
+        .maybeSingle();
+
+    _empresaId = perfil?['empresa_id']?.toString();
+
+    return _empresaId;
+  }
+
+  // =========================================================
+  // MODO RÁPIDO / PRIORIDADE
+  // =========================================================
+
+  void alternarModoRapido() {
+    modoRapido = !modoRapido;
+    notifyListeners();
+
+    // Voltando ao modo completo, procura o ponto no mapa se já há endereço.
+    if (!modoRapido && !temPonto) {
+      agendarBuscaPonto();
+    }
+  }
+
+  void definirPrioridade(String valor) {
+    prioridade = valor;
+    notifyListeners();
+  }
+
+  String? get _prioridadeBanco {
+    switch (prioridade) {
+      case 'Baixa':
+        return 'baixa';
+      case 'Alta':
+        return 'alta';
+      case 'Urgente':
+        return 'urgente';
+      default:
+        return 'media';
+    }
+  }
+
+  // =========================================================
+  // PONTO NO MAPA
+  // =========================================================
+
+  bool get temPonto => latitude != null && longitude != null;
+
+  /// Chamada quando rua, número, cidade ou estado mudam: espera o gestor
+  /// parar de digitar e então procura o ponto da casa.
+  void agendarBuscaPonto() {
+    _esperaPonto?.cancel();
+
+    // Se o gestor mexeu no endereço, o ajuste manual anterior não vale mais.
+    pontoAjustadoManual = false;
+
+    // No modo rápido não há mapa: o ponto é buscado depois de salvar.
+    if (modoRapido) {
+      return;
+    }
+
+    final rua = ruaController.text.trim();
+    final cidade = cidadeController.text.trim();
+    final estado = estadoController.text.trim();
+
+    if (rua.length < 3 || cidade.isEmpty || estado.isEmpty) {
+      return;
+    }
+
+    _esperaPonto = Timer(
+      const Duration(milliseconds: 900),
+      buscarPontoAgora,
+    );
+  }
+
+  Future<void> buscarPontoAgora({bool preservarSalvo = false}) async {
+    _esperaPonto?.cancel();
+
+    final rua = ruaController.text.trim();
+    final cidade = cidadeController.text.trim();
+    final estado = estadoController.text.trim();
+
+    if (rua.length < 3 || cidade.isEmpty || estado.isEmpty) {
+      return;
+    }
+
+    final id = ++_buscaPontoId;
+
+    buscandoPonto = true;
+    avisoPonto = null;
+    notifyListeners();
+
+    GeocodingResult? resultado;
+
+    try {
+      resultado = await LocationService()
+          .obterCoordenadasExatas(
+            rua: rua,
+            numero: numeroController.text.trim(),
+            bairro: bairroController.text.trim(),
+            cidade: cidade,
+            estado: estado,
+            cep: cepController.text.trim(),
+          )
+          .timeout(const Duration(seconds: 20));
+    } catch (e) {
+      debugPrint('ERRO AO LOCALIZAR ENDEREÇO: $e');
+    }
+
+    // Chegou resposta de uma busca antiga ou o gestor já ajustou o pino.
+    if (id != _buscaPontoId || pontoAjustadoManual) {
+      return;
+    }
+
+    buscandoPonto = false;
+
+    // Cliente já cadastrado: se a busca só achou a rua ou o CEP, mantém o
+    // ponto salvo antes (pode ter sido marcado à mão).
+    if (preservarSalvo && temPonto && (resultado == null || !resultado.exato)) {
+      pontoExato = false;
+      avisoPonto = 'Ponto salvo deste cliente. Se não for a casa, '
+          'toque no mapa no lugar certo.';
+      notifyListeners();
+      return;
+    }
+
+    if (resultado == null) {
+      avisoPonto = 'Não achamos o endereço no mapa. '
+          'Toque no mapa para marcar o ponto.';
+    } else {
+      latitude = resultado.latitude;
+      longitude = resultado.longitude;
+      pontoExato = resultado.exato;
+      avisoPonto = resultado.exato
+          ? 'Endereço localizado. Arraste o pino se precisar ajustar.'
+          : 'Localização aproximada. Toque no mapa para marcar a casa.';
+    }
+
+    notifyListeners();
+  }
+
+  /// O gestor tocou ou arrastou o pino.
+  void definirPonto(double lat, double lng) {
+    _buscaPontoId++;
+    _esperaPonto?.cancel();
+
+    latitude = lat;
+    longitude = lng;
+    pontoExato = true;
+    pontoAjustadoManual = true;
+    buscandoPonto = false;
+    avisoPonto = 'Ponto marcado por você.';
+
+    notifyListeners();
+  }
+
+  void removerPonto() {
+    _buscaPontoId++;
+    _esperaPonto?.cancel();
+
+    latitude = null;
+    longitude = null;
+    pontoExato = false;
+    pontoAjustadoManual = false;
+    buscandoPonto = false;
+    avisoPonto = null;
+
+    notifyListeners();
+  }
+
+  /// Usa o GPS do aparelho (útil quando o gestor está na casa do cliente).
+  Future<void> usarMinhaLocalizacao() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) {
+        avisoPonto = 'O GPS está desligado neste aparelho.';
+        notifyListeners();
+        return;
+      }
+
+      var permissao = await Geolocator.checkPermission();
+
+      if (permissao == LocationPermission.denied) {
+        permissao = await Geolocator.requestPermission();
+      }
+
+      if (permissao == LocationPermission.denied ||
+          permissao == LocationPermission.deniedForever) {
+        avisoPonto = 'Sem permissão para usar a localização.';
+        notifyListeners();
+        return;
+      }
+
+      buscandoPonto = true;
+      notifyListeners();
+
+      final posicao = await Geolocator.getCurrentPosition().timeout(
+        const Duration(seconds: 15),
+      );
+
+      definirPonto(posicao.latitude, posicao.longitude);
+    } catch (e) {
+      buscandoPonto = false;
+      avisoPonto = 'Não foi possível obter sua localização.';
+      notifyListeners();
+    }
+  }
+
+  // =========================================================
+  // LISTA DE EQUIPAMENTOS DA EMPRESA
+  // =========================================================
+
+  Future<void> carregarEquipamentos() async {
+    try {
+      final empresaId = await _obterEmpresaId();
+
+      if (empresaId == null) {
+        return;
+      }
+
+      final linhas = await _client
+          .from('empresa_equipamentos')
+          .select('nome')
+          .eq('empresa_id', empresaId)
+          .eq('ativo', true)
+          .order('nome');
+
+      final nomes = (linhas as List)
+          .map((l) => l['nome'].toString())
+          .where((n) => n.trim().isNotEmpty)
+          .toList();
+
+      // Sem lista própria (ou tabela ainda não criada): usa a padrão.
+      if (nomes.isNotEmpty) {
+        equipamentos = nomes;
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('ERRO AO CARREGAR EQUIPAMENTOS: $e');
+    }
   }
 
   // =========================================================
@@ -96,12 +607,28 @@ class CadastroOsController extends ChangeNotifier {
 
   Future<void> carregarTecnicos() async {
     try {
-      final response = await _client
-          .from('tecnicos')
-          .select('id, nome')
-          .order('nome');
+      // As duas consultas saem ao mesmo tempo.
+      final resultados = await Future.wait<dynamic>([
+        _client.from('tecnicos').select('id, nome, user_id').order('nome'),
+        Desligados.userIds(),
+      ]);
 
-      tecnicos = List<Map<String, dynamic>>.from(response);
+      final lista = List<Map<String, dynamic>>.from(resultados[0] as List);
+      final desligados = resultados[1] as Set<String>;
+
+      tecnicos = desligados.isEmpty
+          ? lista
+          : lista
+                .where((t) => !desligados.contains(t['user_id']?.toString()))
+                .toList();
+
+      if (_tecnicoInicialId.isNotEmpty && tecnicoSelecionado == null) {
+        for (final t in tecnicos) {
+          if (t['id']?.toString() == _tecnicoInicialId) {
+            tecnicoSelecionado = t['nome']?.toString();
+          }
+        }
+      }
 
       notifyListeners();
     } catch (e) {
@@ -110,31 +637,31 @@ class CadastroOsController extends ChangeNotifier {
   }
 
   // =========================================================
-  // BUSCAR CLIENTES DA EMPRESA
+  // BUSCAR CLIENTES DA EMPRESA (autocomplete)
   // =========================================================
 
   Future<List<Map<String, dynamic>>> buscarClientes(String nome) async {
-    try {
-      final user = _client.auth.currentUser;
+    final busca = nome.trim().replaceAll('%', '').replaceAll('_', ' ');
 
-      if (user == null) {
+    // Evita consulta a cada letra solta.
+    if (busca.length < 2) {
+      return [];
+    }
+
+    try {
+      final empresaId = await _obterEmpresaId();
+
+      if (empresaId == null) {
         return [];
       }
-
-      final perfil = await _client
-          .from('perfis')
-          .select('empresa_id')
-          .eq('id', user.id)
-          .single();
-
-      final empresaId = perfil['empresa_id'];
 
       final response = await _client
           .from('clientes')
           .select()
           .eq('empresa_id', empresaId)
-          .ilike('nome_segurado', '%$nome%')
-          .limit(10);
+          .ilike('nome_segurado', '%$busca%')
+          .order('nome_segurado')
+          .limit(8);
 
       return List<Map<String, dynamic>>.from(response);
     } catch (e) {
@@ -167,7 +694,68 @@ class CadastroOsController extends ChangeNotifier {
 
     complementoController.text = cliente['complemento'] ?? '';
 
-    notifyListeners();
+    // O endereço já veio completo: não precisa consultar o CEP de novo.
+    _ultimoCepBuscado = cepController.text.replaceAll(RegExp(r'\D'), '');
+
+    final lat = (cliente['latitude_local'] as num?)?.toDouble();
+    final lng = (cliente['longitude_local'] as num?)?.toDouble();
+
+    if (lat != null && lng != null) {
+      // Cliente já conhecido: usa o ponto que ele já tem.
+      _buscaPontoId++;
+      _esperaPonto?.cancel();
+      latitude = lat;
+      longitude = lng;
+      pontoExato = false;
+      pontoAjustadoManual = false;
+      avisoPonto = 'Ponto salvo deste cliente. Conferindo o endereço...';
+      notifyListeners();
+
+      // Pontos antigos eram só da região do CEP: tenta achar a casa.
+      if (!modoRapido) {
+        unawaited(buscarPontoAgora(preservarSalvo: true));
+      }
+    } else {
+      notifyListeners();
+      agendarBuscaPonto();
+    }
+  }
+
+  // =========================================================
+  // PREENCHER COM DADOS PRONTOS (orçamento aprovado)
+  // =========================================================
+
+  void preencherIniciais(Map<String, String> d) {
+    String t(String chave) => d[chave] ?? '';
+
+    osController.text = t('numero_os');
+    seguradoraController.text = t('seguradora');
+    clienteController.text = t('cliente');
+    telefoneController.text = t('telefone');
+    cepController.text = t('cep');
+    estadoController.text = t('estado');
+    cidadeController.text = t('cidade');
+    bairroController.text = t('bairro');
+    ruaController.text = t('rua');
+    numeroController.text = t('numero');
+    complementoController.text = t('complemento');
+    // O campo de serviço da OS aceita 500 letras.
+    final servico = t('servico');
+    servicoController.text =
+        servico.length > 500 ? servico.substring(0, 500) : servico;
+    infoAdicionaisController.text = t('observacoes');
+    equipamentoController.text = t('equipamento');
+    marcaController.text = t('marca');
+    modeloController.text = t('modelo');
+    valorMaoObraController.text = t('mao_obra');
+    valorDeslocamentoController.text = t('deslocamento');
+    valorPecasController.text = t('pecas');
+
+    _tecnicoInicialId = t('tecnico_id');
+    _tipoServico = 'Serviço novo';
+    _ultimoCepBuscado = cepController.text.replaceAll(RegExp(r'\D'), '');
+
+    agendarBuscaPonto();
   }
 
   // =========================================================
@@ -175,16 +763,18 @@ class CadastroOsController extends ChangeNotifier {
   // =========================================================
 
   Future<void> buscarCep() async {
-    final cep = cepController.text.replaceAll('-', '').trim();
+    final cep = cepController.text.replaceAll(RegExp(r'\D'), '');
 
-    if (cep.length != 8) {
+    if (cep.length != 8 || cep == _ultimoCepBuscado) {
       return;
     }
 
+    _ultimoCepBuscado = cep;
+
     try {
-      final response = await http.get(
-        Uri.parse('https://viacep.com.br/ws/$cep/json/'),
-      );
+      final response = await http
+          .get(Uri.parse('https://viacep.com.br/ws/$cep/json/'))
+          .timeout(const Duration(seconds: 6));
 
       final data = jsonDecode(response.body);
 
@@ -201,7 +791,12 @@ class CadastroOsController extends ChangeNotifier {
       estadoController.text = data['uf'] ?? '';
 
       notifyListeners();
+
+      agendarBuscaPonto();
     } catch (e) {
+      // Deixa tentar de novo se o CEP for digitado outra vez.
+      _ultimoCepBuscado = null;
+
       debugPrint('ERRO AO BUSCAR CEP: $e');
     }
   }
@@ -231,12 +826,34 @@ class CadastroOsController extends ChangeNotifier {
   }
 
   // =========================================================
+  // HORÁRIO
+  // =========================================================
+
+  /// Define o início e, se o término ainda estiver vazio, sugere 1h10 depois
+  /// (o mesmo tempo padrão das OS emergenciais). O gestor pode mudar.
+  void definirHoraInicio(TimeOfDay hora) {
+    horaInicio = hora;
+
+    if (servicoCatalogo != null) {
+      _ajustarFimPeloServico();
+    } else if (horaFim == null) {
+      final total = hora.hour * 60 + hora.minute + 70;
+
+      if (total < 24 * 60) {
+        horaFim = TimeOfDay(hour: total ~/ 60, minute: total % 60);
+      }
+    }
+
+    notifyListeners();
+  }
+
+  // =========================================================
   // VALIDAÇÕES
   // =========================================================
 
   String? validarObrigatorio(String? valor) {
     if (valor == null || valor.trim().isEmpty) {
-      return 'Campo obrigatório';
+      return 'Preencha este campo';
     }
 
     return null;
@@ -251,17 +868,18 @@ class CadastroOsController extends ChangeNotifier {
       return null;
     }
 
-    final texto = valor.trim().replaceAll(',', '.').replaceAll(' ', '');
+    var texto = valor.trim().replaceAll(' ', '');
 
     if (texto.isEmpty) {
       return null;
     }
 
-    try {
-      return double.parse(texto);
-    } catch (_) {
-      return null;
+    // Aceita 1.234,56 (padrão brasileiro) e 1234.56.
+    if (texto.contains(',')) {
+      texto = texto.replaceAll('.', '').replaceAll(',', '.');
     }
+
+    return double.tryParse(texto);
   }
 
   // =========================================================
@@ -296,21 +914,22 @@ class CadastroOsController extends ChangeNotifier {
     );
   }
 
-  // =========================================================
-  // CONVERTER DATA LOCAL PARA UTC ANTES DE SALVAR NO SUPABASE
-  // =========================================================
-
+  // Converte o horário local para UTC antes de salvar.
   String? _converterParaUTC(DateTime? data) {
-    if (data == null) {
-      return null;
-    }
-
-    return data.toUtc().toIso8601String();
+    return data?.toUtc().toIso8601String();
   }
 
   // =========================================================
   // VALIDAR FORMULÁRIO
   // =========================================================
+
+  bool _erro(String mensagem) {
+    errorMessage = mensagem;
+
+    notifyListeners();
+
+    return false;
+  }
 
   bool validarFormulario(GlobalKey<FormState> formKey) {
     final valido = formKey.currentState?.validate() ?? false;
@@ -320,39 +939,23 @@ class CadastroOsController extends ChangeNotifier {
     }
 
     if (tipoServico == null) {
-      errorMessage = 'Selecione o tipo de serviço';
-
-      notifyListeners();
-
-      return false;
-    }
-
-    if (montarAgendamentoInicio() == null) {
-      errorMessage = 'Selecione data e horário';
-
-      notifyListeners();
-
-      return false;
+      return _erro('Escolha o tipo de serviço.');
     }
 
     final inicio = montarAgendamentoInicio();
 
+    if (inicio == null) {
+      return _erro('Escolha a data e o horário de início.');
+    }
+
     final fim = montarAgendamentoFim();
 
-    if (inicio != null && fim != null && fim.isBefore(inicio)) {
-      errorMessage = 'Hora final inválida';
-
-      notifyListeners();
-
-      return false;
+    if (fim != null && fim.isBefore(inicio)) {
+      return _erro('O horário de término precisa ser depois do início.');
     }
 
     if (tecnicoSelecionado == null || tecnicoSelecionado!.isEmpty) {
-      errorMessage = 'Selecione um técnico';
-
-      notifyListeners();
-
-      return false;
+      return _erro('Escolha o técnico responsável.');
     }
 
     errorMessage = null;
@@ -393,22 +996,54 @@ class CadastroOsController extends ChangeNotifier {
   }
 
   // =========================================================
-  // ENVIAR OS
+  // MENSAGENS DE ERRO EM PORTUGUÊS CLARO
+  // =========================================================
+
+  String _mensagemDeErro(Object e) {
+    if (e is TimeoutException) {
+      return 'A conexão está lenta e a OS não foi confirmada. '
+          'Confira na lista antes de tentar de novo, para não duplicar.';
+    }
+
+    if (e is PostgrestException) {
+      // Regras da empresa (limite por dia, expediente, técnico desligado...)
+      // já vêm escritas em português pelo banco.
+      if (e.code == 'P0001' && e.message.trim().isNotEmpty) {
+        return e.message.trim();
+      }
+
+      if (e.code == '42501') {
+        return 'Sua empresa está sem acesso ativo e não pode criar novas OS. '
+            'Regularize a assinatura em Planos.';
+      }
+
+      if (e.code == '23505') {
+        return 'Já existe uma OS com esse número. Confira o número digitado.';
+      }
+
+      if (e.code == '23503') {
+        return 'O técnico escolhido não foi encontrado. '
+            'Atualize a tela e escolha de novo.';
+      }
+    }
+
+    final texto = e.toString().toLowerCase();
+
+    if (texto.contains('socket') ||
+        texto.contains('failed host lookup') ||
+        texto.contains('clientexception')) {
+      return 'Sem conexão com a internet. Verifique e tente de novo.';
+    }
+
+    return 'Não foi possível criar a OS. Tente de novo e, se continuar, '
+        'avise o suporte.';
+  }
+
+  // =========================================================
+  // ENVIAR OS (uma única chamada ao banco)
   // =========================================================
 
   Future<bool> enviar(GlobalKey<FormState> formKey) async {
-    final inicioTeste = montarAgendamentoInicio();
-    final fimTeste = montarAgendamentoFim();
-
-    debugPrint('========== TESTE DE AGENDAMENTO ==========');
-    debugPrint('DATA SELECIONADA: $dataAgendamento');
-    debugPrint('HORA INÍCIO: $horaInicio');
-    debugPrint('INÍCIO MONTADO: $inicioTeste');
-    debugPrint('INÍCIO UTC: ${inicioTeste?.toUtc()}');
-    debugPrint('FIM MONTADO: $fimTeste');
-    debugPrint('FIM UTC: ${fimTeste?.toUtc()}');
-    debugPrint('TIMEZONE OFFSET: ${DateTime.now().timeZoneOffset}');
-    debugPrint('==========================================');
     if (!validarFormulario(formKey)) {
       return false;
     }
@@ -419,34 +1054,12 @@ class CadastroOsController extends ChangeNotifier {
 
     notifyListeners();
 
+    final cronometro = Stopwatch()..start();
+
     try {
-      final supabase = Supabase.instance.client;
-
-      final user = supabase.auth.currentUser;
-
-      if (user == null) {
+      if (_client.auth.currentUser == null) {
         throw Exception('Usuário não autenticado');
       }
-
-      // =====================================================
-      // EMPRESA
-      // =====================================================
-
-      final perfil = await supabase
-          .from('perfis')
-          .select('empresa_id')
-          .eq('id', user.id)
-          .maybeSingle();
-
-      final empresaId = perfil?['empresa_id'];
-
-      if (empresaId == null) {
-        throw Exception('empresa_id não encontrado');
-      }
-
-      // =====================================================
-      // TÉCNICO
-      // =====================================================
 
       final tecnico = tecnicos.firstWhere(
         (t) => t['nome'] == tecnicoSelecionado,
@@ -456,174 +1069,81 @@ class CadastroOsController extends ChangeNotifier {
       final tecnicoId = tecnico['id'];
 
       if (tecnicoId == null) {
-        throw Exception('Técnico inválido');
+        errorMessage = 'Escolha o técnico responsável.';
+
+        isLoading = false;
+
+        notifyListeners();
+
+        return false;
       }
 
-      // =====================================================
-      // SALVAR / ATUALIZAR CLIENTE
-      // =====================================================
+      final dataRota = dataAgendamento!;
 
-      final clienteService = ClienteService();
-
-      final cliente = ClienteModel(
-        empresaId: empresaId,
-        nome: clienteController.text.trim(),
-        telefone: telefoneController.text.trim(),
-        cep: cepController.text.trim(),
-        estado: estadoController.text.trim(),
-        cidade: cidadeController.text.trim(),
-        bairro: bairroController.text.trim(),
-        rua: ruaController.text.trim(),
-        numero: numeroController.text.trim(),
-        complemento: complementoController.text.trim(),
-
-        // A regra de sincronização preserva coordenadas
-        // que já existam no cadastro do cliente.
-        latitude: null,
-        longitude: null,
-      );
-
-      ClienteModel? clienteSalvo;
-
-      try {
-        clienteSalvo = await clienteService.sincronizarCliente(cliente);
-      } catch (e) {
-        debugPrint('Erro ao sincronizar cliente: $e');
-      }
-
-      // =====================================================
-      // DADOS DA OS
-      // =====================================================
+      final numeroOs = osController.text.trim();
 
       final dados = {
-        'empresa_id': empresaId,
-
         'numero_os': osController.text.trim(),
-
-        // CLIENTE
         'nome_segurado': clienteController.text.trim(),
-
         'telefone': telefoneController.text.trim(),
-
-        // SEGURADORA
         'seguradora': seguradoraController.text.trim(),
-
-        // SERVIÇO
         'descricao_servico': servicoController.text.trim(),
-
         'tipo_servico': tipoServico,
-
-        // ENDEREÇO
         'cep': cepController.text.trim(),
-
         'estado': estadoController.text.trim(),
-
         'cidade': cidadeController.text.trim(),
-
         'bairro': bairroController.text.trim(),
-
         'rua': ruaController.text.trim(),
-
         'numero': numeroController.text.trim(),
-
         'complemento': complementoController.text.trim(),
-
-        // TÉCNICO
-        'tecnico_id': tecnicoId,
-
-        // INFORMAÇÕES
+        'tecnico_id': tecnicoId.toString(),
         'informacoes_adicionais': infoAdicionaisController.text.trim(),
-
-        // VALORES
         'valor_mao_obra': parseDecimal(valorMaoObraController.text),
-
         'valor_deslocamento': parseDecimal(valorDeslocamentoController.text),
-
         'valor_pecas': parseDecimal(valorPecasController.text),
-
-        // AGENDAMENTO
-        // Converte o horário local de Brasília para UTC.
+        'equipamento': equipamentoController.text.trim(),
+        'marca': marcaController.text.trim(),
+        'modelo': modeloController.text.trim(),
+        'prioridade': _prioridadeBanco,
+        if (temPonto) 'latitude_local': latitude,
+        if (temPonto) 'longitude_local': longitude,
         'janela_inicio_agendada': _converterParaUTC(montarAgendamentoInicio()),
-
         'janela_fim_agendada': _converterParaUTC(montarAgendamentoFim()),
-
-        'latitude_local': clienteSalvo?.latitude,
-
-        'longitude_local': clienteSalvo?.longitude,
-
-        // STATUS
-        'status': 'pendente',
+        // Data local escolhida (sem fuso), usada na rota do técnico.
+        'data_rota':
+            '${dataRota.year.toString().padLeft(4, '0')}-'
+            '${dataRota.month.toString().padLeft(2, '0')}-'
+            '${dataRota.day.toString().padLeft(2, '0')}',
       };
 
-      // =====================================================
-      // SALVAR OS
-      // =====================================================
+      // Cliente + OS + rota, tudo numa chamada só (veja 34_criar_os_rapido.sql).
+      final resposta = await _client
+          .rpc('criar_os_completa', params: {'p': dados})
+          .timeout(const Duration(seconds: 25));
 
-      final osCriada = await supabase
-          .from('ordens_servico')
-          .insert(dados)
-          .select()
-          .single();
+      final resultado = Map<String, dynamic>.from(resposta as Map);
 
-      final osId = osCriada['id'] as int;
+      final osId = resultado['os_id'] as int;
 
-      // =====================================================
-      // GERAR ROTA AUTOMÁTICA
-      // =====================================================
+      ultimaOsId = osId;
 
-      // Usa a data local do agendamento.
-      final dataRota = dataAgendamento == null
-          ? DateTime.now()
-          : DateTime(
-              dataAgendamento!.year,
-              dataAgendamento!.month,
-              dataAgendamento!.day,
-            );
+      final clienteId = resultado['cliente_id']?.toString();
 
-      // Busca a última posição da rota.
-      final ultimaRota = await supabase
-          .from('rotas')
-          .select('ordem_rota')
-          .eq('tecnico_id', tecnicoId)
-          .eq('data_rota', dataRota.toIso8601String().split('T')[0])
-          .order('ordem_rota', ascending: false)
-          .limit(1);
+      final temCoordenadas = resultado['tem_coordenadas'] == true;
 
-      int proximaOrdem = 1;
+      ultimaOsJaLocalizada = temCoordenadas;
 
-      if (ultimaRota.isNotEmpty) {
-        proximaOrdem = (ultimaRota.first['ordem_rota'] ?? 0) + 1;
-      }
+      debugPrint(
+        'OS $osId criada em ${cronometro.elapsedMilliseconds} ms.',
+      );
 
-      // Cria o registro da rota.
-      await supabase.from('rotas').insert({
-        'tecnico_id': tecnicoId,
-        'os_id': osId,
-        'data_rota': dataRota.toIso8601String().split('T')[0],
-        'ordem_rota': proximaOrdem,
-        'ordem_original': proximaOrdem,
-        'otimizada': false,
-      });
-
-      // Atualiza a OS com a posição da rota.
-      await supabase
-          .from('ordens_servico')
-          .update({'ordem_rota': proximaOrdem})
-          .eq('id', osId);
-
-      // =====================================================
-      // GEOLOCALIZAÇÃO EM SEGUNDO PLANO
-      // =====================================================
-
-      final latitudeCliente = clienteSalvo?.latitude;
-      final longitudeCliente = clienteSalvo?.longitude;
-
-      if (latitudeCliente == null || longitudeCliente == null) {
-        // Captura os dados antes de limpar/fechar o formulário.
+      // As coordenadas são buscadas depois, sem segurar o cadastro.
+      if (!temCoordenadas) {
         unawaited(
           _completarGeolocalizacao(
             osId: osId,
-            clienteId: clienteSalvo?.id,
+            numeroOs: numeroOs,
+            clienteId: clienteId,
             rua: ruaController.text.trim(),
             numero: numeroController.text.trim(),
             bairro: bairroController.text.trim(),
@@ -640,9 +1160,11 @@ class CadastroOsController extends ChangeNotifier {
 
       return true;
     } catch (e) {
+      debugPrint('ERRO AO CRIAR OS: $e');
+
       isLoading = false;
 
-      errorMessage = 'Erro ao salvar OS: $e';
+      errorMessage = _mensagemDeErro(e);
 
       notifyListeners();
 
@@ -654,12 +1176,13 @@ class CadastroOsController extends ChangeNotifier {
   // COMPLETAR GEOLOCALIZAÇÃO EM SEGUNDO PLANO
   // =========================================================
   //
-  // A OS já foi salva. Esta etapa não bloqueia o cadastro:
-  // busca as coordenadas, atualiza o cliente e atualiza a OS.
+  // A OS já foi salva. Esta etapa não bloqueia o cadastro: busca as
+  // coordenadas e grava no cliente e na OS (uma vez só, em paralelo).
   //
 
   Future<void> _completarGeolocalizacao({
     required int osId,
+    required String numeroOs,
     String? clienteId,
     required String rua,
     required String numero,
@@ -669,22 +1192,26 @@ class CadastroOsController extends ChangeNotifier {
     required String cep,
   }) async {
     try {
-      final resultado =
-          await LocationService(
-            apiKey: AppSecrets.googleMapsApiKey,
-          ).obterCoordenadas(
-            rua: rua,
-            numero: numero,
-            bairro: bairro,
-            cidade: cidade,
-            estado: estado,
-            cep: cep,
-          );
+      final resultado = await LocationService().obterCoordenadas(
+        rua: rua,
+        numero: numero,
+        bairro: bairro,
+        cidade: cidade,
+        estado: estado,
+        cep: cep,
+      );
 
       if (resultado == null) {
         debugPrint(
-          'GEOLOCALIZAÇÃO: Não foi possível localizar o endereço da OS $osId.',
+          'GEOLOCALIZAÇÃO: não foi possível localizar o endereço da OS $osId.',
         );
+
+        aoLocalizarEndereco?.call(
+          'Não foi possível localizar o endereço da OS $numeroOs. Confira rua, '
+          'número e CEP: sem localização, ela não entra no cálculo da rota.',
+          true,
+        );
+
         return;
       }
 
@@ -693,19 +1220,35 @@ class CadastroOsController extends ChangeNotifier {
         'longitude_local': resultado.longitude,
       };
 
-      // Atualiza o cadastro do cliente para reaproveitar as coordenadas
-      // nas próximas ordens de serviço.
-      if (clienteId != null && clienteId.isNotEmpty) {
-        await _client.from('clientes').update(coordenadas).eq('id', clienteId);
+      await Future.wait<dynamic>([
+        if (clienteId != null && clienteId.isNotEmpty)
+          _client.from('clientes').update(coordenadas).eq('id', clienteId),
+        _client.from('ordens_servico').update(coordenadas).eq('id', osId),
+      ]);
+
+      debugPrint('GEOLOCALIZAÇÃO: coordenadas salvas na OS $osId.');
+
+      if (resultado.exato) {
+        aoLocalizarEndereco?.call(
+          'Endereço da OS $numeroOs localizado e salvo no sistema.',
+          false,
+        );
+      } else {
+        aoLocalizarEndereco?.call(
+          'Endereço da OS $numeroOs salvo, mas só até a rua (aproximado). '
+          'Confira o número se precisar de mais precisão.',
+          true,
+        );
       }
-
-      // Atualiza a OS que acabou de ser criada.
-      await _client.from('ordens_servico').update(coordenadas).eq('id', osId);
-
-      debugPrint('GEOLOCALIZAÇÃO: Coordenadas salvas na OS $osId.');
     } catch (e, stackTrace) {
       debugPrint('ERRO AO COMPLETAR GEOLOCALIZAÇÃO DA OS $osId: $e');
       debugPrintStack(stackTrace: stackTrace);
+
+      aoLocalizarEndereco?.call(
+        'Não foi possível salvar a localização da OS $numeroOs. Tente editar '
+        'o endereço da OS para localizar de novo.',
+        true,
+      );
     }
   }
 
@@ -746,7 +1289,35 @@ class CadastroOsController extends ChangeNotifier {
 
     valorPecasController.clear();
 
+    equipamentoController.clear();
+
+    marcaController.clear();
+
+    modeloController.clear();
+
+    prioridade = 'Média';
+
+    latitude = null;
+
+    longitude = null;
+
+    pontoExato = false;
+
+    pontoAjustadoManual = false;
+
+    buscandoPonto = false;
+
+    avisoPonto = null;
+
+    _buscaPontoId++;
+
+    _esperaPonto?.cancel();
+
     _tipoServico = null;
+
+    servicoCatalogo = null;
+
+    _ultimoCepBuscado = null;
 
     dataAgendamento = null;
 
@@ -761,6 +1332,8 @@ class CadastroOsController extends ChangeNotifier {
     isLoading = false;
 
     notifyListeners();
+
+    _prepararNumero();
   }
 
   // =========================================================
@@ -769,6 +1342,15 @@ class CadastroOsController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _descartado = true;
+    _esperaPonto?.cancel();
+
+    equipamentoController.dispose();
+
+    marcaController.dispose();
+
+    modeloController.dispose();
+
     osController.dispose();
 
     seguradoraController.dispose();

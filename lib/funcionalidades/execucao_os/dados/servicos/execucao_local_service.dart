@@ -155,6 +155,77 @@ class ExecucaoLocalService {
     return Map<String, dynamic>.from(dados);
   }
 
+    // =========================================================
+  // BUSCAR EXECUÇÃO ATIVA POR OS E TÉCNICO
+  // =========================================================
+
+  Future<Map<String, dynamic>?> buscarExecucaoAtiva({
+    required dynamic ordemServicoId,
+    required String tecnicoId,
+  }) async {
+    final banco = await _obterBanco();
+    final registros = await _execucoes.find(banco);
+
+    final candidatos = registros.where((registro) {
+      final dados = registro.value;
+
+      final mesmaOS =
+          dados['ordem_servico_id']?.toString() ==
+          ordemServicoId.toString();
+
+      final mesmoTecnico =
+          dados['tecnico_id']?.toString() == tecnicoId;
+
+      final status = (dados['status_execucao'] ?? 'EM_EXECUCAO')
+          .toString()
+          .trim()
+          .toUpperCase()
+          .replaceAll(' ', '_');
+
+      final ativa = [
+        'EM_EXECUCAO',
+        'EM_ANDAMENTO',
+        'EM_ATENDIMENTO',
+      ].contains(status);
+
+      return mesmaOS &&
+          mesmoTecnico &&
+          ativa &&
+          dados['finalizado_localmente'] != true;
+    }).toList();
+
+    if (candidatos.isEmpty) {
+      return null;
+    }
+
+    candidatos.sort((a, b) {
+      final inicioA = DateTime.tryParse(
+        a.value['inicio_execucao']?.toString() ?? '',
+      );
+
+      final inicioB = DateTime.tryParse(
+        b.value['inicio_execucao']?.toString() ?? '',
+      );
+
+      if (inicioA == null && inicioB == null) return 0;
+      if (inicioA == null) return 1;
+      if (inicioB == null) return -1;
+
+      return inicioB.compareTo(inicioA);
+    });
+
+    final resultado = Map<String, dynamic>.from(
+      candidatos.first.value,
+    );
+
+    debugPrint('EXECUÇÃO ATIVA LOCAL ENCONTRADA');
+    debugPrint('ID: ${resultado['execucao_id']}');
+    debugPrint('OS: ${resultado['ordem_servico_id']}');
+    debugPrint('TÉCNICO: ${resultado['tecnico_id']}');
+
+    return resultado;
+  }
+
   // =========================================================
   // LISTAR CRIACOES QUE PRECISAM SER ENVIADAS AO SERVIDOR
   // =========================================================
@@ -247,6 +318,8 @@ class ExecucaoLocalService {
 
   Future<void> marcarParaSincronizacao({
     required String execucaoId,
+    required int duracaoSegundos,
+    required String statusFinal,
   }) async {
     final banco = await _obterBanco();
     final registro = _execucoes.record(execucaoId);
@@ -263,6 +336,9 @@ class ExecucaoLocalService {
       ...dados,
       'status_sincronizacao': 'pendente',
       'status_execucao': 'FINALIZADO',
+      'status_final': statusFinal,
+      'duracao_segundos': duracaoSegundos,
+      'fim_execucao': DateTime.now().toUtc().toIso8601String(),
       'finalizado_localmente': true,
       'finalizado_localmente_em': DateTime.now().toIso8601String(),
       'tentativas_sincronizacao': 0,

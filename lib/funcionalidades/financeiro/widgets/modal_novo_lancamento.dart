@@ -1,17 +1,22 @@
 
+import 'package:basetec_os/compartilhado/tema_cores.dart';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../../../compartilhado/tema_cores.dart';
 import '../dominio/modelos/lancamento_model.dart';
 
 class ModalNovoLancamento extends StatefulWidget {
   final Future<void> Function(LancamentoModel) onSalvar;
   final LancamentoModel? lancamento;
 
+  /// Tipo selecionado ao abrir um lançamento NOVO (receita ou despesa).
+  final TipoLancamento? tipoInicial;
+
   const ModalNovoLancamento({
     super.key,
     required this.onSalvar,
     this.lancamento,
+    this.tipoInicial,
   });
 
   @override
@@ -38,6 +43,186 @@ class _ModalNovoLancamentoState extends State<ModalNovoLancamento> {
 
   bool get editando => widget.lancamento != null;
 
+  // ---------------------------------------------------------
+  // CATEGORIAS
+  // ---------------------------------------------------------
+
+  static const String _outraCategoria = '__outra__';
+
+  static const List<String> _despesasPadrao = [
+    'Carro',
+    'Combustível',
+    'Manutenção de veículo',
+    'Pedágio e estacionamento',
+    'Peças e materiais',
+    'Ferramentas e equipamentos',
+    'Alimentação',
+    'Salários e comissões',
+    'Aluguel',
+    'Água, luz e internet',
+    'Telefone',
+    'Impostos e taxas',
+    'Contabilidade',
+    'Marketing e publicidade',
+    'Software e assinaturas',
+    'Seguros',
+    'Tarifas bancárias',
+    'Outros',
+  ];
+
+  static const List<String> _receitasPadrao = [
+    'Serviços',
+    'Serviços prestados',
+    'Venda de peças',
+    'Visita técnica',
+    'Mão de obra',
+    'Outras receitas',
+  ];
+
+  // Categorias cadastradas pela empresa em Configurações.
+  final List<String> _categoriasEmpresaDespesa = [];
+  final List<String> _categoriasEmpresaReceita = [];
+
+  bool categoriaOutra = false;
+
+  Future<void> _carregarCategoriasEmpresa() async {
+    try {
+      final client = Supabase.instance.client;
+      final user = client.auth.currentUser;
+
+      if (user == null) return;
+
+      final perfil = await client
+          .from('perfis')
+          .select('empresa_id')
+          .eq('id', user.id)
+          .maybeSingle();
+
+      final empresaId = perfil?['empresa_id']?.toString();
+
+      if (empresaId == null) return;
+
+      final rows = await client
+          .from('empresa_categorias_financeiras')
+          .select('nome, tipo, ativo')
+          .eq('empresa_id', empresaId)
+          .order('nome');
+
+      if (!mounted) return;
+
+      setState(() {
+        for (final r in rows) {
+          if (r['ativo'] == false) continue;
+
+          final nome = r['nome']?.toString().trim() ?? '';
+
+          if (nome.isEmpty) continue;
+
+          if (r['tipo']?.toString() == 'receita') {
+            _categoriasEmpresaReceita.add(nome);
+          } else {
+            _categoriasEmpresaDespesa.add(nome);
+          }
+        }
+      });
+    } catch (_) {
+      // Sem categorias da empresa: segue só com as padrão.
+    }
+  }
+
+  List<String> _opcoesCategoria() {
+    final receita = tipo == TipoLancamento.receita;
+
+    final todas = <String>[
+      ...(receita ? _receitasPadrao : _despesasPadrao),
+      ...(receita ? _categoriasEmpresaReceita : _categoriasEmpresaDespesa),
+    ];
+
+    final atual = categoriaController.text.trim();
+
+    if (!categoriaOutra && atual.isNotEmpty) todas.add(atual);
+
+    final vistos = <String>{};
+
+    return todas.where((c) => vistos.add(c.toLowerCase())).toList();
+  }
+
+  void _ajustarCategoriaAoTipo() {
+    if (categoriaOutra) return;
+
+    final atual = categoriaController.text.trim().toLowerCase();
+
+    if (atual.isEmpty) return;
+
+    final receita = tipo == TipoLancamento.receita;
+
+    final validas = <String>[
+      ...(receita ? _receitasPadrao : _despesasPadrao),
+      ...(receita ? _categoriasEmpresaReceita : _categoriasEmpresaDespesa),
+    ].map((c) => c.toLowerCase());
+
+    if (!validas.contains(atual)) categoriaController.clear();
+  }
+
+  Widget _campoCategoria() {
+    final opcoes = _opcoesCategoria();
+    final atual = categoriaController.text.trim().toLowerCase();
+
+    String? selecionado;
+
+    if (categoriaOutra) {
+      selecionado = _outraCategoria;
+    } else {
+      for (final o in opcoes) {
+        if (o.toLowerCase() == atual) selecionado = o;
+      }
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        DropdownButtonFormField<String>(
+          value: selecionado,
+          isExpanded: true,
+          menuMaxHeight: 360,
+          dropdownColor: AppCores.cardEscuro,
+          style: const TextStyle(color: AppCores.textoBranco),
+          decoration: _inputDecoration('Categoria', Icons.category_rounded),
+          items: [
+            for (final o in opcoes)
+              DropdownMenuItem<String>(value: o, child: Text(o)),
+            const DropdownMenuItem<String>(
+              value: _outraCategoria,
+              child: Text('Outra categoria…'),
+            ),
+          ],
+          onChanged: salvando
+              ? null
+              : (valor) {
+                  setState(() {
+                    if (valor == _outraCategoria) {
+                      categoriaOutra = true;
+                      categoriaController.clear();
+                    } else {
+                      categoriaOutra = false;
+                      categoriaController.text = valor ?? '';
+                    }
+                  });
+                },
+        ),
+        if (categoriaOutra) ...[
+          const SizedBox(height: 12),
+          _campo(
+            controller: categoriaController,
+            label: 'Nome da categoria',
+            icon: Icons.edit_rounded,
+            obrigatorio: true,
+          ),
+        ],
+      ],
+    );
+  }
+
   @override
   void initState() {
     super.initState();
@@ -56,7 +241,11 @@ class _ModalNovoLancamentoState extends State<ModalNovoLancamento> {
       recorrente = item.recorrente;
 
       formaPagamento = item.formaPagamento ?? 'PIX';
+    } else if (widget.tipoInicial != null) {
+      tipo = widget.tipoInicial!;
     }
+
+    _carregarCategoriasEmpresa();
   }
 
   @override
@@ -225,11 +414,7 @@ final valor = double.tryParse(textoValor);
                         numerico: true,
                       ),
                       const SizedBox(height: 16),
-                      _campo(
-                        controller: categoriaController,
-                        label: 'Categoria',
-                        icon: Icons.category_rounded,
-                      ),
+                      _campoCategoria(),
                     ],
                   )
                 else
@@ -245,13 +430,7 @@ final valor = double.tryParse(textoValor);
                         ),
                       ),
                       const SizedBox(width: 16),
-                      Expanded(
-                        child: _campo(
-                          controller: categoriaController,
-                          label: 'Categoria',
-                          icon: Icons.category_rounded,
-                        ),
-                      ),
+                      Expanded(child: _campoCategoria()),
                     ],
                   ),
 
@@ -367,6 +546,7 @@ final valor = double.tryParse(textoValor);
             onTap: () {
               setState(() {
                 tipo = TipoLancamento.receita;
+                _ajustarCategoriaAoTipo();
               });
             },
           ),
@@ -381,6 +561,7 @@ final valor = double.tryParse(textoValor);
             onTap: () {
               setState(() {
                 tipo = TipoLancamento.despesa;
+                _ajustarCategoriaAoTipo();
               });
             },
           ),

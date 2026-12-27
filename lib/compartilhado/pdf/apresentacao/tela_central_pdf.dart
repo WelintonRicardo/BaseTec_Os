@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:printing/printing.dart';
 import 'package:provider/provider.dart';
 
 import '../../tema_cores.dart';
@@ -12,6 +14,7 @@ import 'widgets/pdf_preview_card.dart';
 import 'widgets/pdf_action_buttons.dart';
 
 import '../../../compartilhado/pdf/gerador_pdf_os.dart';
+import '../../../compartilhado/pdf/services/pdf_print_service.dart';
 import '../../../compartilhado/pdf/servicos/pdf_preview_service.dart';
 
 import '../dados/repositorios/pdf_os_repository.dart';
@@ -35,13 +38,52 @@ class TelaCentralPdf extends StatelessWidget {
 class _TelaCentralPdfBody extends StatelessWidget {
   const _TelaCentralPdfBody();
 
+  /// Gera o PDF de uma OS da empresa e entrega para a [acao] escolhida
+  /// (visualizar, baixar ou compartilhar). Erros viram aviso na tela.
+  Future<void> _comPdf(
+    BuildContext context,
+    Future<void> Function(Uint8List bytes, String nome) acao,
+  ) async {
+    void aviso(String texto) {
+      if (!context.mounted) return;
+
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(texto)));
+    }
+
+    try {
+      final os = await PdfOsRepository().buscarPrimeiraOs();
+
+      if (os == null) {
+        aviso('Nenhuma OS encontrada.');
+        return;
+      }
+
+      final tecnico = await PdfTecnicoRepository().buscarTecnico();
+
+      if (tecnico == null) {
+        aviso('Nenhum técnico encontrado.');
+        return;
+      }
+
+      final bytes = await GeradorPdfOs.gerar(os: os, tecnico: tecnico);
+
+      // O número da OS pode ter "/" (retornos), que não vale em nome de arquivo.
+      final numero = (os['numero_os'] ?? 'exemplo').toString().replaceAll(
+        RegExp(r'[^A-Za-z0-9_-]'),
+        '-',
+      );
+
+      await acao(bytes, 'OS_$numero');
+    } catch (e) {
+      aviso('Erro ao gerar PDF: $e');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final controller = context.watch<PdfCentralController>();
-
-    final PdfOsRepository osRepository = PdfOsRepository();
-
-    final PdfTecnicoRepository tecnicoRepository = PdfTecnicoRepository();
 
     return Scaffold(
       backgroundColor: AppCores.fundoEscuro,
@@ -264,76 +306,35 @@ class _TelaCentralPdfBody extends StatelessWidget {
               // ===================================
               // VISUALIZAR PDF REAL
               // ===================================
-              onVisualizar: () async {
-                try {
-                  final os = await osRepository.buscarPrimeiraOs();
-
-                  if (os == null) {
-                    if (!context.mounted) {
-                      return;
-                    }
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Nenhuma OS encontrada.')),
-                    );
-
-                    return;
-                  }
-
-                  final tecnico = await tecnicoRepository.buscarTecnico();
-
-                  if (tecnico == null) {
-                    if (!context.mounted) {
-                      return;
-                    }
-
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('Nenhum técnico encontrado.'),
-                      ),
-                    );
-
-                    return;
-                  }
-
-                  final pdfBytes = await GeradorPdfOs.gerar(
-                    os: os,
-                    tecnico: tecnico,
-                  );
-
-                  await PdfPreviewService.preview(pdfBytes);
-                } catch (e, stack) {
-                  if (!context.mounted) {
-                    return;
-                  }
-
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text('Erro ao gerar PDF: $e')),
-                  );
-                }
-              },
+              onVisualizar: () => _comPdf(
+                context,
+                (bytes, nome) => PdfPreviewService.preview(bytes),
+              ),
 
               // ===================================
               // DOWNLOAD
               // ===================================
-              onBaixar: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Download PDF em desenvolvimento'),
-                  ),
-                );
-              },
+              // No navegador baixa o arquivo direto. No aplicativo abre a
+              // janela do Android, que tem a opção "Salvar como PDF".
+              onBaixar: () => _comPdf(context, (bytes, nome) async {
+                if (kIsWeb) {
+                  await Printing.sharePdf(bytes: bytes, filename: '$nome.pdf');
+                } else {
+                  await Printing.layoutPdf(
+                    name: nome,
+                    onLayout: (_) async => bytes,
+                  );
+                }
+              }),
 
               // ===================================
               // COMPARTILHAR
               // ===================================
-              onCompartilhar: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(
-                    content: Text('Compartilhamento em desenvolvimento'),
-                  ),
-                );
-              },
+              onCompartilhar: () => _comPdf(
+                context,
+                (bytes, nome) =>
+                    PdfPrintService.compartilhar(bytes, nomeArquivo: nome),
+              ),
 
               // ===================================
               // SALVAR CONFIG

@@ -1,0 +1,12 @@
+{
+  "projects": {
+    "default": "basetec-os"
+  },
+  "targets": {
+    "basetec-os": {
+      "hosting": {
+        "site": ["basetecos-site"]
+      }
+    }
+  }
+}

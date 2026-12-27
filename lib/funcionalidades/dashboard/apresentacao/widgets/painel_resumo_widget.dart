@@ -1,112 +1,154 @@
 import 'package:flutter/material.dart';
 import '../../../../compartilhado/tema_cores.dart';
+import '../../../../compartilhado/utils/cartao_os.dart';
+import '../../../../compartilhado/utils/filtro_mes.dart';
 
+/// Cards de resumo do mês. Com [onSelecionar], tocar em um card mostra as OS
+/// dele; [selecionado] destaca o card aberto.
 class PainelResumoWidget extends StatelessWidget {
   final List<Map<String, dynamic>> usuarios;
   final List<Map<String, dynamic>> ordensServico;
+  final CartaoOS? selecionado;
+  final ValueChanged<CartaoOS>? onSelecionar;
+
+  /// Toque no card "Usuários" (null = card só informativo).
+  final VoidCallback? onUsuarios;
 
   const PainelResumoWidget({
     super.key,
     required this.usuarios,
     required this.ordensServico,
+    this.selecionado,
+    this.onSelecionar,
+    this.onUsuarios,
   });
 
   @override
   Widget build(BuildContext context) {
-    final totalUsuarios = usuarios.length;
+    final aoSelecionar = onSelecionar;
 
-    int concluidas = 0;
-    int pendentes = 0;
-    int aguardandoPeca = 0;
-    int clienteAusente = 0;
+    // Os cards mostram apenas as OS do mês atual.
+    final contagem = <CartaoOS, int>{};
+    var totalOS = 0;
 
     for (final os in ordensServico) {
-      final status = (os['status'] ?? '').toString().trim().toLowerCase();
+      if (!osDoMes(os)) continue;
 
+      final cartao = cartaoDaOS(os);
+      if (cartao == null) continue;
 
-      if (status == 'concluido' || status == 'concluida') {
-        concluidas++;
-      }
-
-      if (status == 'pendente') {
-        pendentes++;
-      }
-
-      if (status == 'aguardando_peca') {
-        aguardandoPeca++;
-      }
-
-      if (status == 'cliente ausente') {
-        clienteAusente++;
-      }
+      contagem[cartao] = (contagem[cartao] ?? 0) + 1;
+      totalOS++;
     }
 
-    /// Total refletindo exatamente os cards
-    final totalOS = concluidas + pendentes + aguardandoPeca + clienteAusente;
+    _ResumoCard card(
+      CartaoOS cartao,
+      String titulo,
+      Color cor,
+      IconData icone,
+    ) {
+      final valor =
+          cartao == CartaoOS.total ? totalOS : (contagem[cartao] ?? 0);
+
+      return _ResumoCard(
+        titulo: titulo,
+        valor: '$valor',
+        cor: cor,
+        icone: icone,
+        selecionado: selecionado == cartao,
+        onTap: aoSelecionar == null ? null : () => aoSelecionar(cartao),
+      );
+    }
+
     final cards = [
       _ResumoCard(
         titulo: 'Usuários',
-        valor: totalUsuarios.toString(),
+        valor: '${usuarios.length}',
+        legenda: 'Ativos',
         cor: AppCores.primaria,
         icone: Icons.people_alt_rounded,
+        onTap: onUsuarios,
       ),
-      _ResumoCard(
-        titulo: 'Total OS',
-        valor: totalOS.toString(),
-        cor: Colors.deepPurpleAccent,
-        icone: Icons.assignment_rounded,
+      card(
+        CartaoOS.total,
+        'Total OS do mês',
+        Colors.deepPurpleAccent,
+        Icons.assignment_rounded,
       ),
-      _ResumoCard(
-        titulo: 'Concluídas',
-        valor: concluidas.toString(),
-        cor: AppCores.concluido,
-        icone: Icons.check_circle_rounded,
+      card(
+        CartaoOS.concluidas,
+        'Concluídas',
+        AppCores.concluido,
+        Icons.check_circle_rounded,
       ),
-
-      _ResumoCard(
-        titulo: 'Pendentes',
-        valor: pendentes.toString(),
-        cor: AppCores.pendente,
-        icone: Icons.schedule_rounded,
+      card(
+        CartaoOS.pendentes,
+        'Pendentes',
+        AppCores.pendente,
+        Icons.schedule_rounded,
       ),
-      _ResumoCard(
-        titulo: 'Aguardando Peça',
-        valor: aguardandoPeca.toString(),
-        cor: Colors.indigoAccent,
-        icone: Icons.hourglass_top_rounded,
+      card(
+        CartaoOS.aguardandoPeca,
+        'Aguardando Peça',
+        Colors.indigoAccent,
+        Icons.hourglass_top_rounded,
       ),
-      _ResumoCard(
-        titulo: 'Cliente Ausente',
-        valor: clienteAusente.toString(),
-        cor: Colors.orangeAccent,
-        icone: Icons.person_off_rounded,
+      card(
+        CartaoOS.clienteAusente,
+        'Cliente Ausente',
+        Colors.orangeAccent,
+        Icons.person_off_rounded,
       ),
     ];
 
-    final largura = MediaQuery.of(context).size.width;
+    // Usa a largura que sobrou para este painel (e não a da janela inteira):
+    // cada cartão precisa de pelo menos ~170 px.
+    return LayoutBuilder(
+      builder: (context, restricoes) {
+        const espaco = 12.0;
+        const larguraMinima = 170.0;
 
-    int colunas = 2;
+        final disponivel = restricoes.maxWidth.isFinite
+            ? restricoes.maxWidth
+            : MediaQuery.of(context).size.width;
 
-    if (largura > 700) {
-      colunas = 3;
-    }
+        var colunas = ((disponivel + espaco) / (larguraMinima + espaco)).floor();
 
-    if (largura > 1200) {
-      colunas = 6;
-    }
+        if (colunas < 1) colunas = 1;
+        if (colunas > cards.length) colunas = cards.length;
 
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      itemCount: cards.length,
-      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: colunas,
-        crossAxisSpacing: 16,
-        mainAxisSpacing: 16,
-        childAspectRatio: 1.85,
-      ),
-      itemBuilder: (context, index) {
-        return cards[index];
+        // Evita cartão sozinho na última linha.
+        if (colunas == 5) colunas = 3;
+        if (colunas == 4) colunas = 2;
+
+        final larguraCartao = (disponivel - espaco * (colunas - 1)) / colunas;
+        final compacto = larguraCartao < 215;
+
+        return GridView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: cards.length,
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: colunas,
+            crossAxisSpacing: espaco,
+            mainAxisSpacing: espaco,
+            // Altura fixa: não depende da largura da janela.
+            mainAxisExtent: compacto ? 96 : 112,
+          ),
+          itemBuilder: (context, index) {
+            final c = cards[index];
+            return _ResumoCard(
+              titulo: c.titulo,
+              valor: c.valor,
+              legenda: c.legenda,
+              cor: c.cor,
+              icone: c.icone,
+              selecionado: c.selecionado,
+              onTap: c.onTap,
+              compacto: compacto,
+            );
+          },
+        );
       },
     );
   }
@@ -117,18 +159,25 @@ class _ResumoCard extends StatelessWidget {
   final String valor;
   final Color cor;
   final IconData icone;
+  final bool compacto;
+  final String legenda;
+  final bool selecionado;
+  final VoidCallback? onTap;
 
   const _ResumoCard({
     required this.titulo,
     required this.valor,
     required this.cor,
     required this.icone,
+    this.compacto = false,
+    this.legenda = 'Neste mês',
+    this.selecionado = false,
+    this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20),
         gradient: LinearGradient(
@@ -136,7 +185,10 @@ class _ResumoCard extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [AppCores.cardEscuro, AppCores.cardEscuro.withOpacity(0.85)],
         ),
-        border: Border.all(color: cor.withOpacity(0.25)),
+        border: Border.all(
+          color: cor.withOpacity(selecionado ? 0.95 : 0.25),
+          width: selecionado ? 2 : 1,
+        ),
         boxShadow: [
           BoxShadow(
             color: cor.withOpacity(0.15),
@@ -145,57 +197,79 @@ class _ResumoCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Row(
-        children: [
-          Container(
-            width: 54,
-            height: 54,
-            decoration: BoxDecoration(
-              color: cor.withOpacity(0.15),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(icone, color: cor, size: 28),
-          ),
-
-          const SizedBox(width: 14),
-
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(20),
+          child: Padding(
+            padding: EdgeInsets.all(compacto ? 10 : 16),
+            child: Row(
               children: [
-                Text(
-                  valor,
-                  style: TextStyle(
-                    color: cor,
-                    fontSize: 26,
-                    fontWeight: FontWeight.bold,
+                // O conteúdo se reduz para caber no cartão, seja qual for a
+                // largura, a altura ou o tamanho de letra (nunca estoura).
+                Expanded(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: compacto ? 40 : 54,
+                          height: compacto ? 40 : 54,
+                          decoration: BoxDecoration(
+                            color: cor.withOpacity(0.15),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(icone, color: cor, size: compacto ? 22 : 28),
+                        ),
+                        SizedBox(width: compacto ? 10 : 14),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              valor,
+                              style: TextStyle(
+                                color: cor,
+                                fontSize: 26,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              titulo,
+                              maxLines: 1,
+                              softWrap: false,
+                              style: const TextStyle(
+                                color: AppCores.textoBranco,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            Text(
+                              legenda,
+                              style: const TextStyle(color: AppCores.textoCinza, fontSize: 11),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ),
-
-                const SizedBox(height: 4),
-
-                Text(
-                  titulo,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppCores.textoBranco,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
+                if (onTap != null)
+                  Icon(
+                    selecionado
+                        ? Icons.keyboard_arrow_down_rounded
+                        : Icons.chevron_right_rounded,
+                    color: cor.withOpacity(0.8),
+                    size: 20,
                   ),
-                ),
-
-                const SizedBox(height: 2),
-
-                const Text(
-                  'Neste mês',
-                  style: TextStyle(color: AppCores.textoCinza, fontSize: 11),
-                ),
               ],
             ),
           ),
-        ],
+        ),
       ),
     );
   }

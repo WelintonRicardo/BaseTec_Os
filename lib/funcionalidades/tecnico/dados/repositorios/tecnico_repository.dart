@@ -3,6 +3,9 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter/foundation.dart';
 
+import '../../../../compartilhado/utils/filtro_mes.dart';
+import '../../../../compartilhado/utils/vinculo_os.dart';
+
 class TecnicoRepository {
   final SupabaseClient _supabase = Supabase.instance.client;
 
@@ -75,6 +78,50 @@ class TecnicoRepository {
           .eq('tecnico_id', tecnico['id'])
           .eq('deletado', false);
 
+      // Vínculo entre visitas (/1, /2...): o retorno pode ser de outro técnico,
+      // então busca as visitas irmãs das OS que estão aguardando peça.
+      try {
+        final lista = ordens.map((e) => e as Map<String, dynamic>).toList();
+        final bases = <String>{};
+
+        for (final o in lista) {
+          if (VinculoOS.statusNorm(o['status']) == 'aguardando_peca') {
+            final b = VinculoOS.base(o);
+            if (b != null) bases.add(b);
+          }
+        }
+
+        var todas = lista;
+
+        if (bases.isNotEmpty && empresaId != null) {
+          final filtro = bases
+              .expand((b) => [
+                    'numero_assistencia.ilike.$b/%',
+                    'numero_os.ilike.$b/%',
+                  ])
+              .join(',');
+
+          final irmas = await _supabase
+              .from('ordens_servico')
+              .select('id, numero_assistencia, numero_os, status, deletado')
+              .eq('empresa_id', empresaId)
+              .or(filtro);
+
+          final ids = lista.map((o) => o['id'].toString()).toSet();
+
+          todas = [
+            ...lista,
+            ...irmas
+                .map((e) => Map<String, dynamic>.from(e as Map))
+                .where((o) => !ids.contains(o['id'].toString())),
+          ];
+        }
+
+        VinculoOS.marcar(todas);
+      } catch (e) {
+        debugPrint('Vínculo de OS (técnico): $e');
+      }
+
       // ======================================================
       // CONTADORES
       // ======================================================
@@ -85,6 +132,9 @@ class TecnicoRepository {
       int ausentes = 0;
 
       for (final os in ordens) {
+        // Somente as OS do mês atual entram nos contadores.
+        if (!osDoMes(Map<String, dynamic>.from(os))) continue;
+
         final status = (os['status'] ?? '').toString().trim().toLowerCase();
 
         switch (status) {
@@ -98,7 +148,9 @@ class TecnicoRepository {
             break;
 
           case 'aguardando_peca':
-            aguardandoPeca++;
+            if (!VinculoOS.resolvida(Map<String, dynamic>.from(os))) {
+              aguardandoPeca++;
+            }
             break;
 
           case 'cliente ausente':
@@ -258,19 +310,29 @@ class TecnicoRepository {
     required DateTime data,
   }) async {
     try {
-      final response = await _supabase
-          .from('ordens_servico')
-          .select()
-          .eq('tecnico_id', tecnicoId)
-          .eq('deletado', false)
-          .order('janela_inicio_agendada', ascending: true);
-
       // Normaliza a data selecionada para o calendário local.
       final dataLocal = DateTime(
         data.toLocal().year,
         data.toLocal().month,
         data.toLocal().day,
       );
+      final diaSeguinte = DateTime(
+        dataLocal.year,
+        dataLocal.month,
+        dataLocal.day + 1,
+      );
+
+      // Busca só as OS do dia. Sem este filtro o histórico inteiro do técnico
+      // era baixado a cada atualização e, ao passar do limite de linhas do
+      // banco (1000), as OS mais novas deixariam de vir.
+      final response = await _supabase
+          .from('ordens_servico')
+          .select()
+          .eq('tecnico_id', tecnicoId)
+          .eq('deletado', false)
+          .gte('janela_inicio_agendada', dataLocal.toUtc().toIso8601String())
+          .lt('janela_inicio_agendada', diaSeguinte.toUtc().toIso8601String())
+          .order('janela_inicio_agendada', ascending: true);
 
       final listaFiltrada = <Map<String, dynamic>>[];
 
@@ -388,6 +450,28 @@ class TecnicoRepository {
     if (resposta == null) return null;
 
     return Map<String, dynamic>.from(resposta);
+  }
+
+  // ======================================================
+  // BUSCAR DESLOCAMENTOS DO DIA (KM RODADO E TEMPO NA ESTRADA)
+  // ======================================================
+
+  Future<List<Map<String, dynamic>>> buscarDeslocamentosDoDia({
+    required String tecnicoId,
+    required DateTime data,
+  }) async {
+    final inicioLocal = DateTime(data.year, data.month, data.day);
+    final fimLocal = inicioLocal.add(const Duration(days: 1));
+
+    final resposta = await _supabase
+        .from('deslocamentos_os')
+        .select()
+        .eq('tecnico_id', tecnicoId)
+        .gte('inicio_em', inicioLocal.toUtc().toIso8601String())
+        .lt('inicio_em', fimLocal.toUtc().toIso8601String())
+        .order('inicio_em', ascending: true);
+
+    return List<Map<String, dynamic>>.from(resposta);
   }
 
   // ======================================================

@@ -122,6 +122,7 @@ class GastoModel {
 class CategoriasGastos {
   static const List<String> todas = [
     'Combustível',
+    'Carro',
     'Almoço',
     'Café da manhã',
     'Jantar',

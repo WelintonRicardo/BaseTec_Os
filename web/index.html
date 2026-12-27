@@ -13,6 +13,7 @@
   <title>BaseTec OS</title>
 
   <meta name="description" content="Sistema profissional de ordens de serviço BaseTec OS">
+  <meta name="robots" content="noindex,nofollow,noarchive">
 
   <meta name="theme-color" content="#0A84FF">
 
@@ -29,8 +30,6 @@
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <link rel="icon" type="image/png" href="favicon.png">
-
-  <link rel="preload" href="flutter_bootstrap.js" as="script">
 
   <style>
     html,
@@ -139,7 +138,56 @@
     });
   </script>
 
-  <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Garante que todos abram a versão nova logo depois de publicar.
+    // O publicar.ps1 troca o texto abaixo pelo número da versão.
+    (function () {
+      var versao = '__VERSAO_BUILD__';
+      var publicado = /^[0-9]+$/.test(versao);
+      var sufixo = publicado ? '?v=' + versao : '';
+
+      function carregar(arquivo) {
+        var s = document.createElement('script');
+        s.src = arquivo + sufixo;
+        s.async = false;
+        document.body.appendChild(s);
+      }
+
+      function iniciar() {
+        carregar('aviso_sonoro.js');
+        carregar('flutter_bootstrap.js');
+      }
+
+      var anterior = null;
+      try { anterior = localStorage.getItem('basetec_versao_web'); } catch (e) { }
+
+      if (!publicado || anterior === versao || !window.fetch) {
+        iniciar();
+        return;
+      }
+
+      // Versão mudou: renova as fontes de ícones guardadas no navegador
+      // (elas mudam a cada versão e não têm número no nome).
+      var fontes = [
+        'assets/FontManifest.json',
+        'assets/AssetManifest.bin.json',
+        'assets/fonts/MaterialIcons-Regular.otf',
+        'assets/packages/cupertino_icons/assets/CupertinoIcons.ttf',
+        'assets/packages/font_awesome_flutter/lib/fonts/Font-Awesome-7-Brands-Regular-400.otf',
+        'assets/packages/font_awesome_flutter/lib/fonts/Font-Awesome-7-Free-Regular-400.otf',
+        'assets/packages/font_awesome_flutter/lib/fonts/Font-Awesome-7-Free-Solid-900.otf'
+      ];
+
+      var limite = new Promise(function (ok) { setTimeout(ok, 6000); });
+      var renovar = Promise.all(fontes.map(function (f) {
+        return fetch(f, { cache: 'reload' }).then(function (r) { return r.blob(); });
+      })).then(function () {
+        try { localStorage.setItem('basetec_versao_web', versao); } catch (e) { }
+      }).catch(function () { });
+
+      Promise.race([renovar, limite]).then(iniciar);
+    })();
+  </script>
 
 </body>
 
